@@ -21,11 +21,11 @@ Aplikasi web pendamping Ruang OSIM untuk membuat, menyunting, mengekspor, dan me
 2. Database spreadsheet baru bernama **Ruang Sekretaris OSIM**. Tidak ada salinan tabel password/Users.
 3. Template Proposal Class Meeting dan LPJ terpisah. Kerangka LPJ masih berstatus draft karena contoh LPJ resmi belum disediakan.
 4. Editor teks, judul bagian, tabel, dan urutan bagian. Template baru dapat diimpor melalui paket JSON.
-   Template terstruktur V2 mendukung field terkunci/terbuka, pilihan aset, repeater, dan perhitungan RAB; struktur disimpan terpisah dan memiliki snapshot versi.
+   Template terstruktur V2 mendukung field terkunci/terbuka, pilihan aset, repeater, dan perhitungan RAB; struktur disimpan terpisah dan memiliki snapshot versi. Proposal Class Meeting V2 diekspor dari master DOCX/GDocs agar tabel, kop, tanda tangan, dan gaya Garamond mengikuti template.
 5. Autosave dokumen setiap 45 detik secara asinkron.
 6. Foto kegiatan khusus LPJ dikompresi ke JPEG, sisi terpanjang maksimal 1.800 px, target ukuran maksimal 2,5 MB, lalu masuk antrean upload 45 detik.
 7. Masa simpan sumber foto kegiatan 365 hari. Sebelum sumber dihapus permanen, sistem membuat salinan Google Docs yang menanam foto. Foto permanen/logo tidak ikut aturan penghapusan ini.
-8. Ekspor Google Docs/Sheets/Slides sesuai jenis template, serta PDF dan DOCX/XLSX/PPTX yang sesuai.
+8. Ekspor Google Docs/Sheets/Slides sesuai jenis template, serta PDF dan DOCX/XLSX/PPTX yang sesuai. PDF dan DOCX proposal dibuat dari dokumen Google yang sama agar tata letaknya konsisten.
 9. Arsip Sekretaris, pustaka aset, panel Super Admin untuk teks/tampilan dasar dan pengelolaan template.
 10. Backup harian spreadsheet dan file JSON draft. Backup lama dibersihkan setelah 30 hari.
 

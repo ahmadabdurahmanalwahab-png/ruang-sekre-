@@ -10,7 +10,9 @@ const APP = {
   photoRetentionDays: 365,
   maxActivityPhotoBytes: 2500000,
   maxBrandAssetBytes: 4 * 1024 * 1024,
-  appFolderName: 'Ruang Sekretaris OSIM'
+  appFolderName: 'Ruang Sekretaris OSIM',
+  proposalTemplateUrl: 'https://raw.githubusercontent.com/ahmadabdurahmanalwahab-png/ruang-sekre-/main/templates/proposal-class-meeting-osim-template.docx',
+  proposalTemplateProperty: 'PROPOSAL_TEMPLATE_DOC_ID'
 };
 const SCHEMA = {
   Settings: ['setting_key','setting_value','value_type','description','updated_at','updated_by'],
@@ -621,6 +623,9 @@ function safeSheetName_(name){return String(name||'Bagian').replace(/[\\/?*\[\]:
 function uniqueSheetName_(ss,name){let out=name,n=2;while(ss.getSheetByName(out)){out=(name.slice(0,85)+' '+n++).slice(0,99);}return out;}
 function buildGoogleDoc_(docRow, actor, isRetentionSnapshot) {
   const data=readJsonFile_(docRow.content_file_id);
+  if(!isRetentionSnapshot&&docRow.doc_type==='proposal'&&data.template_id==='proposal-class-meeting-osim-v2'){
+    return buildGoogleDocFromProposalTemplate_(docRow,actor,data);
+  }
   const existingId=docRow.google_doc_id;
   const doc=(!isRetentionSnapshot && existingId)?DocumentApp.openById(existingId):DocumentApp.create((isRetentionSnapshot?'Arsip Dokumentasi - ':'')+(docRow.title||'Dokumen OSIM'));
   const body=doc.getBody();body.clear();body.setMarginTop(50).setMarginBottom(50).setMarginLeft(58).setMarginRight(58);
@@ -667,6 +672,219 @@ function buildGoogleDoc_(docRow, actor, isRetentionSnapshot) {
   assetsToMark.forEach(id=>{const a=findById_('Assets','asset_id',id);if(a){a.embedded_document_id=doc.getId();a.cleanup_status='embedded';upsertByKey_('Assets','asset_id',a);}});
   if(!isRetentionSnapshot)audit_(actor,'export_google_doc','Documents',docRow.document_id,'Salinan Google Docs dibuat/diperbarui.');
   return doc.getUrl();
+}
+
+function buildGoogleDocFromProposalTemplate_(docRow,actor,data){
+  const values=proposalTemplateValues_(data,docRow);
+  const templateId=proposalTemplateDocumentId_();
+  const revision=String(docRow.updated_at||'');
+  const marker='RuangSekretarisOSIM|proposal-template-v1|'+revision;
+  const existingId=String(docRow.google_doc_id||docRow.workspace_file_id||'');
+  if(existingId){
+    try{
+      const existing=DriveApp.getFileById(existingId);
+      if(!existing.isTrashed()&&String(existing.getDescription()||'')===marker)return existing.getUrl();
+    }catch(error){console.warn('Dokumen ekspor sebelumnya tidak dapat digunakan; membuat salinan baru.',error);}
+  }
+  const outputFolder=folderByName_('04 - Hasil Ekspor');
+  const file=DriveApp.getFileById(templateId).makeCopy(safeFileName_(docRow.title||'Proposal OSIM'),outputFolder);
+  let doc;
+  try{
+    doc=DocumentApp.openById(file.getId());
+    Object.keys(values).forEach(function(key){replaceProposalTemplateTag_(doc,key,values[key]);});
+    replaceProposalCoverLogo_(doc);
+    const unresolved=doc.getBody().findText('\\{\\{[^{}]+\\}\\}');
+    if(unresolved)throw new Error('Ekspor dihentikan karena ada penanda template yang belum terisi. Periksa paket template proposal.');
+    doc.saveAndClose();
+  }catch(error){
+    try{file.setTrashed(true);}catch(cleanupError){console.error('Gagal membersihkan salinan template yang tidak lengkap.',cleanupError);}
+    throw error;
+  }
+  file.setDescription(marker);
+  if(existingId&&existingId!==file.getId()){
+    try{
+      const previous=DriveApp.getFileById(existingId);
+      if(!previous.isTrashed())previous.moveTo(folderByName_('05 - Backup'));
+    }catch(error){console.warn('Dokumen ekspor lama tidak dapat dipindahkan ke folder backup.',error);}
+  }
+  docRow.google_doc_id=file.getId();docRow.workspace_file_id=file.getId();docRow.workspace_file_url=doc.getUrl();docRow.updated_at=revision;
+  upsertByKey_('Documents','document_id',docRow);
+  audit_(actor,'export_google_doc','Documents',docRow.document_id,'Salinan Google Docs dari template DOCX proposal dibuat/diperbarui.');
+  return doc.getUrl();
+}
+
+function proposalTemplateDocumentId_(){
+  const properties=PropertiesService.getScriptProperties();
+  const savedId=String(properties.getProperty(APP.proposalTemplateProperty)||'');
+  if(savedId){
+    try{
+      const saved=Drive.Files.get(savedId,{fields:'id,mimeType'});
+      if(saved.mimeType==='application/vnd.google-apps.document')return savedId;
+      throw new Error('Template proposal tersimpan bukan Google Docs.');
+    }catch(error){
+      throw new Error('Template Google Docs proposal tidak dapat dibuka. Hapus Script Property '+APP.proposalTemplateProperty+' lalu ekspor ulang untuk membuat ulang template. Detail: '+error.message);
+    }
+  }
+  const response=UrlFetchApp.fetch(APP.proposalTemplateUrl,{method:'get',muteHttpExceptions:true});
+  if(response.getResponseCode()!==200)throw new Error('Template DOCX proposal tidak dapat diunduh dari repository ('+response.getResponseCode()+'). Pastikan file template sudah dipublikasikan pada branch utama.');
+  const blob=response.getBlob().setName('Proposal-OSIM-Template.docx');
+  const imported=Drive.Files.create(
+    {name:'Template Induk Proposal OSIM',mimeType:'application/vnd.google-apps.document'},
+    blob,
+    {fields:'id,mimeType'}
+  );
+  if(!imported||!imported.id||imported.mimeType!=='application/vnd.google-apps.document')throw new Error('Google Drive tidak berhasil mengonversi template DOCX menjadi Google Docs.');
+  DriveApp.getFileById(imported.id).moveTo(folderByName_('00 - Template Dokumen'));
+  properties.setProperty(APP.proposalTemplateProperty,imported.id);
+  return imported.id;
+}
+
+function proposalTemplateValues_(data,docRow){
+  const values={};
+  const sections=Object.create(null);(data.sections||[]).forEach(function(section){sections[String(section.key||'')]=section;});
+  const field=function(sectionKey,fieldKey,fallback){
+    const section=sections[sectionKey];const item=sectionFields_(section).find(function(entry){return String(entry.key)===fieldKey;});
+    return item&&item.value!==undefined?item.value:fallback;
+  };
+  const text=function(value){return value===null||value===undefined?'':String(value).replace(/\r\n?/g,'\n').trim();};
+  const lines=function(value){const result=text(value).split('\n');while(result.length&&result[result.length-1]==='')result.pop();return result;};
+  const paragraphs=function(value,limit,label){
+    const result=text(value).split(/\n\s*\n/).map(function(part){return part.replace(/\n/g,' ').trim();}).filter(Boolean);
+    if(result.length>limit)throw new Error(label+' melebihi kapasitas layout template ('+limit+' paragraf). Kurangi jumlah paragraf sebelum ekspor.');
+    return result;
+  };
+  const putLines=function(prefix,value,count,label){
+    const parts=lines(value);
+    if(parts.length>count)throw new Error(label+' melebihi kapasitas template ('+count+' baris).');
+    for(let i=0;i<count;i++)values[prefix+'_'+(i+1)]=parts[i]||'';
+  };
+  const letterhead=lines(field('letterhead','letterhead',''));
+  if(letterhead.length>4)throw new Error('Kop surat maksimal 4 baris agar tetap sesuai template.');
+  for(let i=0;i<4;i++)values['letterhead_'+(i+1)]=letterhead[i]||'';
+  values.document_title=text(docRow.title||data.title);
+  values.academic_year=text(docRow.academic_year||data.academic_year);
+  values.proposal_number=text(field('letterhead','proposal_number',''));
+  putLines('opening_greeting',field('letterhead','opening_greeting',''),2,'Salam pembuka');
+  const openingParagraphs=paragraphs(field('letterhead','opening_text',''),2,'Pembukaan');
+  for(let i=0;i<2;i++)values['opening_text_'+(i+1)]=openingParagraphs[i]||'';
+  const backgroundParagraphs=paragraphs(field('introduction','background',''),2,'Pendahuluan');
+  for(let i=0;i<2;i++)values['background_'+(i+1)]=backgroundParagraphs[i]||'';
+  const goals=field('goals-theme','goals',[]);
+  if(!Array.isArray(goals)||goals.length>7)throw new Error('Template contoh mendukung maksimal 7 tujuan. Kurangi tujuan sebelum ekspor.');
+  for(let i=0;i<7;i++){
+    const goal=goals[i]||{};
+    values['goal_'+(i+1)+'_title']=text(goal.title);
+    values['goal_'+(i+1)+'_description']=text(goal.description);
+  }
+  values.theme=text(field('goals-theme','theme',''));
+  const schedule=lines(field('implementation','event_schedule',''));
+  if(schedule.length>3)throw new Error('Jadwal kegiatan maksimal 3 baris agar sesuai template.');
+  ['schedule_date','schedule_opening','schedule_competition'].forEach(function(key,index){
+    values[key]=text(schedule[index]||'').replace(/^[^:]{1,40}:\s*/,'');
+  });
+  const competitions=field('implementation','competitions',[]);
+  if(!Array.isArray(competitions)||competitions.length>4)throw new Error('Template contoh mendukung maksimal 4 jenis lomba. Kurangi baris lomba sebelum ekspor.');
+  for(let i=0;i<4;i++){
+    const row=competitions[i]||{};const n=i+1;
+    values['competition_'+n+'_number']=String(n);
+    values['competition_'+n+'_name']=text(row.competition);
+    values['competition_'+n+'_time']=text(row.time);
+    values['competition_'+n+'_place']=text(row.place);
+    values['competition_'+n+'_participants']=text(row.participants);
+  }
+  const committee=field('committee','committee_rows',[]);
+  const committeeCapacities=[1,1,2,3,3,2,2,3,1,16];
+  if(!Array.isArray(committee)||committee.length>committeeCapacities.length)throw new Error('Template contoh mendukung maksimal 10 baris kepanitiaan.');
+  committeeCapacities.forEach(function(capacity,index){
+    const row=committee[index]||{};const names=text(row.names).split(/[;\n]+/).map(function(name){return name.trim();}).filter(Boolean);
+    if(names.length>capacity)throw new Error('Baris panitia '+(index+1)+' memiliki terlalu banyak nama untuk tata letak template.');
+    for(let i=0;i<capacity;i++)values['committee_'+(index+1)+'_name_'+(i+1)]=names[i]||'';
+    values['committee_'+(index+1)+'_task']=text(row.task||row.responsible);
+  });
+  const budgetRows=field('budget','budget_rows',[]);
+  const budgetCapacities=[3,3,4,3,2,2,1];
+  const budgetGroups=[];const groupIndex=Object.create(null);
+  (Array.isArray(budgetRows)?budgetRows:[]).forEach(function(row){
+    const group=text(row&&row.group);const item=text(row&&row.item);const amount=row&&row.amount;
+    if(!group&&!item&&(amount===undefined||amount===''))return;
+    if(!group)throw new Error('Setiap baris RAB harus memiliki nama kelompok anggaran.');
+    if(!Object.prototype.hasOwnProperty.call(groupIndex,group)){groupIndex[group]=budgetGroups.length;budgetGroups.push({name:group,items:[],subtotal:0});}
+    const target=budgetGroups[groupIndex[group]];const numeric=Number(amount);
+    if(amount!==''&&amount!==null&&amount!==undefined&&!isFinite(numeric))throw new Error('Nominal RAB harus berupa angka.');
+    target.items.push({item:item,amount:amount===''||amount===null||amount===undefined?'':numeric});
+    target.subtotal+=amount===''||amount===null||amount===undefined?0:numeric;
+  });
+  if(budgetGroups.length>budgetCapacities.length)throw new Error('Template contoh mendukung maksimal 7 kelompok RAB.');
+  budgetCapacities.forEach(function(capacity,index){
+    const group=budgetGroups[index]||{};const items=group.items||[];
+    if(items.length>capacity)throw new Error('Kelompok RAB "'+group.name+'" melebihi kapasitas '+capacity+' baris pada template.');
+    values['budget_'+(index+1)+'_group']=group.name||'';
+    for(let i=0;i<capacity;i++){
+      const item=items[i]||{};values['budget_'+(index+1)+'_item_'+(i+1)]=item.item||'';
+      values['budget_'+(index+1)+'_amount_'+(i+1)]=item.amount===''?'':formatRupiah_(item.amount);
+    }
+    values['budget_'+(index+1)+'_subtotal']=items.length?formatRupiah_(group.subtotal):'';
+  });
+  values.budget_total=budgetGroups.length?formatRupiah_(budgetGroups.reduce(function(sum,group){return sum+group.subtotal;},0)):'';
+  const closingParagraphs=paragraphs(field('closing','closing_text',''),3,'Penutup');
+  for(let i=0;i<3;i++)values['closing_text_'+(i+1)]=closingParagraphs[i]||'';
+  values.closing_greeting=text(field('closing','closing_greeting',''));
+  values.prepared_by=text(field('approval','prepared_by',''));
+  values.chairperson=text(field('approval','chairperson',''));
+  ['advisor','student_affairs','principal'].forEach(function(key){
+    const parts=lines(field('approval',key,''));
+    values[key+'_name']=parts[0]||'';values[key+'_nip']=parts.slice(1).join(' ').trim();
+  });
+  return values;
+}
+
+function replaceProposalTemplateTag_(doc,key,value){
+  const pattern='\\{\\{'+String(key).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\}\\}';
+  const containers=[doc.getBody(),doc.getHeader(),doc.getFooter()].filter(Boolean);
+  containers.forEach(function(container){
+    let match=container.findText(pattern);
+    while(match){
+      const element=match.getElement().asText();const start=match.getStartOffset();const end=match.getEndOffsetInclusive();
+      element.deleteText(start,end);
+      const replacement=String(value===null||value===undefined?'':value);
+      if(replacement)element.insertText(start,replacement);
+      match=container.findText(pattern,match);
+    }
+  });
+}
+
+function replaceProposalCoverLogo_(doc){
+  const branding=getBranding_();const logoId=String(branding.cover_logo_asset_id||'');
+  if(!logoId)return;
+  const asset=findById_('Assets','asset_id',logoId);
+  if(!asset||asset.purpose!=='brand_asset'||asset.is_active==='FALSE'||!asset.drive_file_id)throw new Error('Logo sampul yang dipilih tidak tersedia di pustaka aset.');
+  const image=findProposalCoverImage_(doc.getBody());
+  if(!image)throw new Error('Penanda logo sampul tidak ditemukan pada template proposal.');
+  const blob=DriveApp.getFileById(asset.drive_file_id).getBlob();
+  if(!/^image\/(png|jpeg)$/.test(String(blob.getContentType()||'')))throw new Error('Logo sampul harus berupa PNG atau JPEG agar dapat ditanam di Google Docs.');
+  const parent=image.getParent();
+  if(parent.getType()!==DocumentApp.ElementType.PARAGRAPH)throw new Error('Logo sampul berada pada posisi yang tidak didukung template.');
+  const index=parent.getChildIndex(image);const width=image.getWidth();const description=image.getAltDescription();
+  image.remove();
+  const replacement=parent.asParagraph().insertInlineImage(index,blob);
+  replacement.setWidth(width);replacement.setAltDescription(description||'Logo OSIM');
+}
+
+function findProposalCoverImage_(container){
+  const state={first:null,marked:null};
+  function visit(element){
+    if(!element||typeof element.getNumChildren!=='function')return;
+    for(let i=0;i<element.getNumChildren();i++){
+      const child=element.getChild(i);
+      if(child.getType&&child.getType()===DocumentApp.ElementType.INLINE_IMAGE){
+        const image=child.asInlineImage();
+        if(!state.first)state.first=image;
+        if(image.getAltDescription()==='RUANG_COVER_LOGO')state.marked=image;
+      }else visit(child);
+    }
+  }
+  visit(container);
+  return state.marked||state.first;
 }
 
 function sectionFields_(section){return Array.isArray(section&&section.fields)?section.fields:[];}

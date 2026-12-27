@@ -4,7 +4,7 @@
   "doc_type": "proposal",
   "category_id": "activity",
   "category_name": "Dokumen Kegiatan",
-  "description": "Template proposal Class Meeting MAN 1 Mesuji berdasarkan contoh proposal Tahun Ajaran 2026/2027. Bagian narasi, identitas, jadwal, kepanitiaan, RAB, dan pengesahan dapat disunting. Nomor tabel dan perhitungan subtotal/total RAB dibuat oleh editor. JSON V2 tidak mengatur font, ukuran huruf, margin, atau jarak; pastikan gaya dokumen ekspor mengikuti Garamond yang ditetapkan aplikasi.",
+  "description": "Template proposal Class Meeting MAN 1 Mesuji. Isian disunting melalui formulir dan diekspor memakai salinan template DOCX master agar tata letak, tabel, kop, dan tanda tangan mengikuti contoh. Ekspor memakai Garamond. Nomor tabel dan perhitungan subtotal/total RAB dibuat otomatis.",
   "version": "2.0",
   "schema_version": 2,
   "page_size": "A4",
@@ -28,7 +28,7 @@
           "label": "Kop surat",
           "input_type": "textarea",
           "default_value": "Kementerian Agama Republik Indonesia\nOrganisasi Siswa Intra Madrasah\nMAN 1 Mesuji\nJalan Masjid Agung No. 05 Simpang Pematang Mesuji 34698 | Telp. | Email: osim.man1mesuji@gmail.com | Laman:",
-          "is_editable": false,
+          "is_editable": true,
           "is_required": true
         },
         {
