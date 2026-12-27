@@ -11,7 +11,7 @@ const APP = {
   maxActivityPhotoBytes: 2500000,
   maxBrandAssetBytes: 4 * 1024 * 1024,
   appFolderName: 'Ruang Sekretaris OSIM',
-  proposalTemplateUrl: 'https://raw.githubusercontent.com/ahmadabdurahmanalwahab-png/ruang-sekre-/main/templates/proposal-class-meeting-osim-template.docx',
+  proposalTemplateUrl: 'https://api.github.com/repos/ahmadabdurahmanalwahab-png/ruang-sekre-/git/blobs/45430287be0344abf5794ed02abbc6de5d9dfafb',
   proposalTemplateProperty: 'PROPOSAL_TEMPLATE_DOC_ID'
 };
 const SCHEMA = {
@@ -725,7 +725,7 @@ function proposalTemplateDocumentId_(){
       throw new Error('Template Google Docs proposal tidak dapat dibuka. Hapus Script Property '+APP.proposalTemplateProperty+' lalu ekspor ulang untuk membuat ulang template. Detail: '+error.message);
     }
   }
-  const response=UrlFetchApp.fetch(APP.proposalTemplateUrl,{method:'get',muteHttpExceptions:true});
+  const response=UrlFetchApp.fetch(APP.proposalTemplateUrl,{method:'get',headers:{Accept:'application/vnd.github.raw','X-GitHub-Api-Version':'2022-11-28'},muteHttpExceptions:true});
   if(response.getResponseCode()!==200)throw new Error('Template DOCX proposal tidak dapat diunduh dari repository ('+response.getResponseCode()+'). Pastikan file template sudah dipublikasikan pada branch utama.');
   const blob=response.getBlob().setName('Proposal-OSIM-Template.docx');
   const imported=Drive.Files.create(
