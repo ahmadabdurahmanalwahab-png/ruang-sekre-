@@ -1,0 +1,286 @@
+{
+  "template_id": "proposal-class-meeting-osim-v2",
+  "name": "Proposal Kegiatan Class Meeting",
+  "doc_type": "proposal",
+  "category_id": "activity",
+  "category_name": "Dokumen Kegiatan",
+  "description": "Template proposal Class Meeting MAN 1 Mesuji berdasarkan contoh proposal Tahun Ajaran 2026/2027. Bagian narasi, identitas, jadwal, kepanitiaan, RAB, dan pengesahan dapat disunting. Nomor tabel dan perhitungan subtotal/total RAB dibuat oleh editor. JSON V2 tidak mengatur font, ukuran huruf, margin, atau jarak; pastikan gaya dokumen ekspor mengikuti Garamond yang ditetapkan aplikasi.",
+  "version": "2.0",
+  "schema_version": 2,
+  "page_size": "A4",
+  "orientation": "portrait",
+  "sections": [
+    {
+      "key": "cover",
+      "title": "Halaman Sampul",
+      "kind": "cover",
+      "content": "PROPOSAL KEGIATAN CLASS MEETING\nSEMESTER GANJIL\nTAHUN AJARAN 2026/2027\n\nORGANISASI SISWA INTRA MADRASAH (OSIM)\nMADRASAH ALIYAH NEGERI 1 MESUJI",
+      "fields": [],
+      "table": [],
+      "optional": false
+    },
+    {
+      "key": "letterhead",
+      "title": "Kop Surat dan Nomor Proposal",
+      "fields": [
+        {
+          "key": "letterhead",
+          "label": "Kop surat",
+          "input_type": "textarea",
+          "default_value": "Kementerian Agama Republik Indonesia\nOrganisasi Siswa Intra Madrasah\nMAN 1 Mesuji\nJalan Masjid Agung No. 05 Simpang Pematang Mesuji 34698 | Telp. | Email: osim.man1mesuji@gmail.com | Laman:",
+          "is_editable": false,
+          "is_required": true
+        },
+        {
+          "key": "proposal_number",
+          "label": "Nomor proposal (format: nomor/PROP/OSIM/bulan/tahun)",
+          "input_type": "text",
+          "default_value": "28/PROP/OSIM/XII/2026",
+          "is_editable": true,
+          "is_required": true
+        },
+        {
+          "key": "opening_greeting",
+          "label": "Salam pembuka dan basmalah",
+          "input_type": "textarea",
+          "default_value": "السَّلاَمُ عَلَيْكُمْ وَرَحْمَةُ اللهِ وَبَرَكَاتُهُ\nبِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ",
+          "is_editable": true,
+          "is_required": false
+        },
+        {
+          "key": "opening_text",
+          "label": "Pembukaan",
+          "input_type": "textarea",
+          "default_value": "Segala puji hanya milik Allah Subhanahu Wa Ta'ala, Tuhan semesta alam, yang telah melimpahkan rahmat dan hidayah-Nya kepada kita semua. Shalawat dan salam semoga senantiasa tercurah kepada junjungan kita, Nabi Muhammad Shallallahu 'Alaihi Wasallam, serta keluarga, sahabat, dan para pengikutnya hingga akhir zaman.\n\nAtas izin dan karunia-Nya, kami dari Organisasi Siswa Intra Madrasah (OSIM) dapat menyusun proposal kegiatan Class Meeting dengan mengusung tema \"Tiga Angkatan, Satu Ikatan\" sebagai wujud komitmen kami dalam menjalankan amanah serta berupaya mewujudkan iklim madrasah yang harmonis, suportif, dan berorientasi pada pengembangan diri siswa.",
+          "is_editable": true,
+          "is_required": true
+        }
+      ],
+      "optional": false
+    },
+    {
+      "key": "introduction",
+      "title": "I. Pendahuluan",
+      "fields": [
+        {
+          "key": "background",
+          "label": "Latar belakang dan dasar kegiatan",
+          "input_type": "textarea",
+          "default_value": "Pasca Ujian Akhir Semester, terdapat periode transisi sebelum penerimaan rapor yang sering kali menjadi waktu luang tanpa kegiatan belajar mengajar yang terstruktur. OSIM melihat perlunya mengelola waktu tersebut secara positif dan terarah melalui aktivitas yang menumbuhkan semangat dan solidaritas. Kegiatan ini diajukan sebagai program konstruktif untuk mengisi masa jeda dengan kegiatan yang bermanfaat.\n\nBerdasarkan program kerja OSIM bidang Akademik, Olahraga, dan Seni, Class Meeting tercantum sebagai program kerja yang hendak dilaksanakan selama periode kepengurusan. Setelah berunding pada 4 Desember 2026, pengurus OSIM memohon dukungan dan izin Kepala Madrasah agar kegiatan dapat terlaksana dengan baik serta memberikan manfaat bagi pembentukan karakter siswa.",
+          "is_editable": true,
+          "is_required": true
+        }
+      ],
+      "optional": false
+    },
+    {
+      "key": "goals-theme",
+      "title": "II. Tujuan dan Tema Kegiatan",
+      "fields": [
+        {
+          "key": "goals",
+          "label": "Tujuan kegiatan",
+          "input_type": "repeater",
+          "is_editable": true,
+          "is_required": true,
+          "item_fields": [
+            {"key": "title", "label": "Tujuan"},
+            {"key": "description", "label": "Uraian"}
+          ],
+          "default_value": [
+            {"title": "Penyegaran dan Relaksasi", "description": "Memberikan waktu istirahat, penyegaran, dan pemulihan energi setelah siswa melaksanakan Asesmen Sumatif Akhir Semester (ASAS)."},
+            {"title": "Mempererat Solidaritas", "description": "Menumbuhkan dan memperkuat silaturahmi, solidaritas, dan kebersamaan antarsiswa, antarkelas, serta antara siswa dan guru MAN 1 Mesuji."},
+            {"title": "Pengisi Waktu Luang", "description": "Mengisi masa jeda antara berakhirnya ujian dan pembagian rapor dengan kegiatan yang positif, kreatif, dan konstruktif."},
+            {"title": "Menggali Potensi", "description": "Menjadi wadah bagi siswa untuk menyalurkan dan mengembangkan bakat, minat, serta potensi di bidang non-akademik."},
+            {"title": "Menanamkan Sportivitas", "description": "Mendidik siswa agar menjunjung sportivitas, disiplin, kejujuran, dan sikap menghargai perbedaan dalam kompetisi yang sehat."},
+            {"title": "Mencetak Perwakilan", "description": "Menjaring peserta potensial dari setiap cabang lomba untuk dipersiapkan mengikuti kompetisi tingkat kabupaten atau provinsi."},
+            {"title": "Meningkatkan Semangat Madrasah", "description": "Menumbuhkan semangat juang dan kebanggaan terhadap kelas dalam bingkai persatuan keluarga besar MAN 1 Mesuji."}
+          ]
+        },
+        {
+          "key": "theme",
+          "label": "Tema dan maknanya",
+          "input_type": "textarea",
+          "default_value": "Tiga Angkatan, Satu Ikatan\nTema ini bermakna sebagai wadah untuk mempererat persaudaraan dan menciptakan keharmonisan antarangkatan di sekolah.",
+          "is_editable": true,
+          "is_required": true
+        }
+      ],
+      "optional": false
+    },
+    {
+      "key": "implementation",
+      "title": "III. Pelaksanaan Kegiatan",
+      "fields": [
+        {
+          "key": "event_schedule",
+          "label": "Waktu dan rangkaian kegiatan",
+          "input_type": "textarea",
+          "default_value": "Waktu pelaksanaan: Rabu-Kamis, 9-10 Desember 2026\nPembukaan: Pukul 07:45 WIB\nRentang lomba: Pukul 08:00 WIB sampai selesai",
+          "is_editable": true,
+          "is_required": true
+        },
+        {
+          "key": "competitions",
+          "label": "Jadwal dan peserta lomba",
+          "input_type": "repeater",
+          "is_editable": true,
+          "is_required": true,
+          "item_fields": [
+            {"key": "competition", "label": "Jenis lomba"},
+            {"key": "time", "label": "Waktu"},
+            {"key": "place", "label": "Tempat"},
+            {"key": "participants", "label": "Peserta"}
+          ],
+          "default_value": [
+            {"competition": "Voli", "time": "Rabu, 08:00 WIB sampai selesai", "place": "Lapangan Voli MAN 1 Mesuji", "participants": "6 peserta putra/putri; seluruh peserta siswa/i MAN 1 Mesuji"},
+            {"competition": "Duet Song", "time": "Rabu, 08:00 WIB sampai selesai", "place": "Lapangan Badminton MAN 1 Mesuji", "participants": "2 peserta putra/putri"},
+            {"competition": "PS3", "time": "Kamis, 08:00 WIB sampai selesai", "place": "Aula MAN 1 Mesuji", "participants": "2 peserta putra/putri"},
+            {"competition": "Masak Nasi Goreng", "time": "Kamis, 08:00 WIB sampai selesai", "place": "Latar masing-masing kelas", "participants": "2 putra dan 3 putri"}
+          ]
+        }
+      ],
+      "optional": false
+    },
+    {
+      "key": "committee",
+      "title": "IV. Kepanitiaan",
+      "fields": [
+        {
+          "key": "committee_rows",
+          "label": "Nama panitia, penanggung jawab, dan tugas",
+          "input_type": "repeater",
+          "is_editable": true,
+          "is_required": true,
+          "item_fields": [
+            {"key": "names", "label": "Nama panitia"},
+            {"key": "responsible", "label": "Penanggung jawab"},
+            {"key": "task", "label": "Tugas/bidang"}
+          ],
+          "default_value": [
+            {"names": "Justine Nanda Alfaridz", "responsible": "", "task": "Ketua Pelaksana"},
+            {"names": "Muhammad Afandi", "responsible": "", "task": "Wakil Ketua Pelaksana"},
+            {"names": "Walfazri Alvino; Justine Nanda Alfaridz", "responsible": "", "task": "Voli"},
+            {"names": "Muhammad Afandi; Risma Agustin; Muhamad Irfan Fitriyanto", "responsible": "", "task": "Duet Song"},
+            {"names": "Burhanuddin Abdulloh Kertanegara; Arif Sulistio; Fajar Nur Abdullulah", "responsible": "", "task": "PS3"},
+            {"names": "Novita Diose Genne; Azkiya Muzaki", "responsible": "", "task": "Masak Nasi Goreng"},
+            {"names": "Nur Mutiara NI’mah; Putri Zazkia", "responsible": "", "task": "Konsumsi"},
+            {"names": "Fajar Ramadhan; Nova Assyfa Tuzzahra; Zaki Al Ghifari", "responsible": "", "task": "Dokumentasi"},
+            {"names": "Ardo Refaldiansyah", "responsible": "", "task": "Ketua perlengkapan"},
+            {"names": "Farga Herdiansyah; Ahmad Faizzal; Cinta Kharisma Ayu; Dedek Sukandi; Muhammad Imam Fauzi; Fitri Lestari; Aurora Amabel; Muhammad Revan Adi Pratama; Miftahul Jannah; Vitha Kusuma Wardani; Tangguh Agbi Tama; Kirana Obelia Hadi; Dharifa Elysia; Sekar Purbasari; Nayla Maimunatu Zakia; Fitri Lestari", "responsible": "", "task": "Perlengkapan"}
+          ]
+        }
+      ],
+      "optional": false
+    },
+    {
+      "key": "budget",
+      "title": "V. Rencana Anggaran Biaya (RAB)",
+      "fields": [
+        {
+          "key": "budget_rows",
+          "label": "Rincian anggaran",
+          "input_type": "budget_repeater",
+          "is_editable": true,
+          "is_required": true,
+          "config": {
+            "group_label": "Jenis",
+            "item_label": "Jenis Anggaran",
+            "amount_label": "Anggaran (Rp)"
+          },
+          "default_value": [
+            {"group": "Lomba Voli", "item": "Juara 1", "amount": 40000},
+            {"group": "Lomba Voli", "item": "Juara 2", "amount": 30000},
+            {"group": "Lomba Voli", "item": "Juara 3", "amount": 25000},
+            {"group": "Lomba Duet Song", "item": "Juara 1", "amount": 30000},
+            {"group": "Lomba Duet Song", "item": "Juara 2", "amount": 25000},
+            {"group": "Lomba Duet Song", "item": "Juara 3", "amount": 20000},
+            {"group": "Lomba PS3", "item": "Juara 1", "amount": 30000},
+            {"group": "Lomba PS3", "item": "Juara 2", "amount": 25000},
+            {"group": "Lomba PS3", "item": "Juara 3", "amount": 20000},
+            {"group": "Lomba PS3", "item": "Sewa Laptop", "amount": 50000},
+            {"group": "Lomba Masak Nasi Goreng", "item": "Juara 1", "amount": 40000},
+            {"group": "Lomba Masak Nasi Goreng", "item": "Juara 2", "amount": 30000},
+            {"group": "Lomba Masak Nasi Goreng", "item": "Juara 3", "amount": 25000},
+            {"group": "Konsumsi", "item": "Juri Duet Song", "amount": 24000},
+            {"group": "Konsumsi", "item": "Aqua 2 dus", "amount": 44000},
+            {"group": "Pembukaan", "item": "Spanduk 3x2 m", "amount": 150000},
+            {"group": "Pembukaan", "item": "Smoke Bomb", "amount": 45000},
+            {"group": "Bungkus Hadiah", "item": "1 lusin lem tembak", "amount": 24000}
+          ]
+        }
+      ],
+      "optional": false
+    },
+    {
+      "key": "closing",
+      "title": "VI. Penutup",
+      "fields": [
+        {
+          "key": "closing_text",
+          "label": "Penutup",
+          "input_type": "textarea",
+          "default_value": "Demikian Proposal Kegiatan Class Meeting MAN 1 Mesuji ini kami susun sebagai kerangka acuan dan panduan pelaksanaan kegiatan. Class Meeting merupakan inisiatif untuk mengisi masa jeda pasca-ujian dengan kegiatan yang konstruktif dan kompetitif.\n\nKami berharap rangkaian kegiatan dapat berjalan dengan tertib, lancar, dan mencapai tujuan maksimal. Atas perhatian dan dukungan yang diberikan, kami sampaikan terima kasih.",
+          "is_editable": true,
+          "is_required": true
+        },
+        {
+          "key": "closing_greeting",
+          "label": "Salam penutup",
+          "input_type": "text",
+          "default_value": "وَالسَّلاَمُ عَلَيْكُمْ وَرَحْمَةُ اللهِ وَبَرَكَاتُهُ",
+          "is_editable": true,
+          "is_required": false
+        }
+      ],
+      "optional": false
+    },
+    {
+      "key": "approval",
+      "title": "Lembar Pengesahan",
+      "fields": [
+        {
+          "key": "prepared_by",
+          "label": "Disusun oleh - Wakil Ketua Pelaksana",
+          "input_type": "text",
+          "default_value": "Muhammad Afandi",
+          "is_editable": true,
+          "is_required": true
+        },
+        {
+          "key": "chairperson",
+          "label": "Disusun oleh - Ketua Pelaksana",
+          "input_type": "text",
+          "default_value": "Justin Nanda Alfariz",
+          "is_editable": true,
+          "is_required": true
+        },
+        {
+          "key": "advisor",
+          "label": "Mengetahui - Pembina OSIM",
+          "input_type": "textarea",
+          "default_value": "Anifatul Qoimah, S.Pd.\nNIP. 198701272023212036",
+          "is_editable": true,
+          "is_required": true
+        },
+        {
+          "key": "student_affairs",
+          "label": "Mengetahui - Waka Kesiswaan",
+          "input_type": "textarea",
+          "default_value": "Arien Widayanti, S.Pd.\nNIP. 198411192009122004",
+          "is_editable": true,
+          "is_required": true
+        },
+        {
+          "key": "principal",
+          "label": "Menyetujui - Kepala Madrasah",
+          "input_type": "textarea",
+          "default_value": "Eko Wibowo, S.Pd., M.Pd.I.\nNIP. 197110131998031003",
+          "is_editable": true,
+          "is_required": true
+        }
+      ],
+      "optional": false
+    }
+  ]
+}
