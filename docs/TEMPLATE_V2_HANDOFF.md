@@ -65,3 +65,5 @@ The root object needs `template_id`, `name`, `doc_type`, `version`, `schema_vers
 Supported field inputs: `text`, `textarea`, `number`, `select`, `asset`, `repeater`, and `budget_repeater`. Set `is_editable` to `false` for permanent text; only Super Admin can import or change a template schema. Repeater values are saved with the document. Budget amounts are numbers; subtotal and total are calculated from the `budget_rows` list, with Rupiah formatting at display/export time.
 
 The original Google Docs reference could not be fetched from this session, so matching its exact fonts, margins, spacing, and signature layout remains a manual visual check.
+
+Brand logo uploads accept PNG, JPEG, and SVG. SVG files are rasterized to PNG in the browser before upload so Google Docs can embed them reliably; the original SVG is not retained by the asset library.
