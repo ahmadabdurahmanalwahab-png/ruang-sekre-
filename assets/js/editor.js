@@ -1,7 +1,7 @@
 (function () {
   const C = window.RUANG_SEKRETARIS_CONFIG;
   const A = window.RUANG_SEKRETARIS_API;
-  const state = { document: null, dirty: false, dirtyRevision: 0, saving: false, photoQueue: [], previewUrls: new Map(), currentAssetUrls: new Map(), lastSavedAt: null, flushTimer: null, localDraftTimer: null };
+  const state = { document: null, dirty: false, dirtyRevision: 0, saving: false, photoQueue: [], previewUrls: new Map(), currentAssetUrls: new Map(), assets: [], assetsLoaded: false, lastSavedAt: null, flushTimer: null, localDraftTimer: null };
   const LOCAL_DRAFT_PREFIX = 'ruang_sekretaris_osim_draft_';
   const uid = () => 'sec-' + Math.random().toString(36).slice(2, 10);
   const escapeHtml = value => String(value == null ? '' : value).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -32,17 +32,72 @@
   ]});
   function sampleGeneric(template) {
     const t = template || {}; const cfg = t.config || {}; const type = t.doc_type || cfg.doc_type || 'document';
-    const source = Array.isArray(cfg.sections) ? cfg.sections : (Array.isArray(cfg.structure) ? cfg.structure : []);
+    const source = Array.isArray(t.sections)&&t.sections.length?t.sections:(Array.isArray(cfg.sections) ? cfg.sections : (Array.isArray(cfg.structure) ? cfg.structure : []));
     const sections = source.length ? source.map((item,index)=>{
       const raw = typeof item === 'string' ? {key:item,title:item} : (item||{});
-      return {id:uid(),key:String(raw.key||('section-'+(index+1))),title:String(raw.title||raw.name||('Bagian '+(index+1))),kind:raw.kind||'',content:String(raw.content||raw.placeholder||'Tuliskan isi bagian ini.'),table:Array.isArray(raw.table)?raw.table:[],images:[],optional:!!raw.optional};
+      const fields=Array.isArray(raw.fields)?raw.fields.map(field=>{
+        const inputType=String(field.input_type||field.type||'text');
+        const defaultValue=field.default_value===undefined?(inputType==='repeater'||inputType==='budget_repeater'||inputType==='budget-repeater'?[]:''):field.default_value;
+        return Object.assign({},field,{key:String(field.key||field.field_key||''),input_type:inputType,value:defaultValue===null?'':JSON.parse(JSON.stringify(defaultValue)),config:field.config||{}});
+      }):[];
+      return {id:uid(),key:String(raw.key||raw.section_key||('section-'+(index+1))),title:String(raw.title||raw.name||('Bagian '+(index+1))),kind:raw.kind||'',content:String(raw.content||raw.placeholder||(fields.length?'':'Tuliskan isi bagian ini.')),table:Array.isArray(raw.table)?raw.table:[],fields:fields,images:[],optional:!!raw.optional};
     }) : [
       {id:uid(),key:'cover',title:'Halaman Sampul',kind:'cover',content:String(t.name||'Dokumen OSIM')+'\nMAN 1 MESUJI\nTAHUN AJARAN 2026/2027',table:[],images:[]},
       {id:uid(),key:'content',title:'Isi Dokumen',content:'Tuliskan isi dokumen sesuai format yang digunakan.',table:[],images:[]},
       {id:uid(),key:'approval',title:'Pengesahan',content:'Tuliskan pihak yang menyusun, memeriksa, mengetahui, atau menyetujui dokumen sesuai ketentuan.',table:[],images:[]}
     ];
-    return {document_id:'',title:String(t.name||'Dokumen OSIM')+' Class Meeting',doc_type:type,template_id:String(t.template_id||''),category_id:String(t.category_id||'activity'),activity_name:'Class Meeting',academic_year:'2026/2027',status:'draft',sections};
+    return {document_id:'',title:String(t.name||'Dokumen OSIM')+' Class Meeting',doc_type:type,template_id:String(t.template_id||''),template_schema_version:Number(t.schema_version||cfg.schema_version||1),category_id:String(t.category_id||'activity'),activity_name:'Class Meeting',academic_year:'2026/2027',status:'draft',sections};
   }
+  function fieldLabel(field){return String(field.label||field.key||'Isian');}
+  function fieldValueText(value){
+    if(value===null||value===undefined)return '';
+    if(Array.isArray(value))return value.map(row=>typeof row==='object'?Object.values(row).filter(v=>v!==''&&v!=null).join(' — '):String(row)).join('\n');
+    if(typeof value==='object')return Object.values(value).filter(v=>v!==''&&v!=null).join(' — ');
+    return String(value);
+  }
+  function previewValueHtml(field){
+    const rows=Array.isArray(field.value)?field.value:[];
+    if(field.input_type==='budget_repeater'||field.input_type==='budget-repeater'){
+      const groups=[];const index=new Map();
+      rows.forEach(row=>{const group=String(row.group||'');if(!index.has(group)){index.set(group,groups.length);groups.push({group,items:[],subtotal:0});}const amount=Number(row.amount)||0;groups[index.get(group)].items.push({item:String(row.item||''),amount});groups[index.get(group)].subtotal+=amount;});
+      const body=groups.map((group,i)=>group.items.map((item,j)=>`<tr><td>${j===0?i+1:''}</td><td>${j===0?escapeHtml(group.group):''}</td><td>${escapeHtml(item.item)}</td><td>${formatCurrency(item.amount)}</td><td>${j===group.items.length-1?formatCurrency(group.subtotal):''}</td></tr>`).join('')).join('');
+      return `<div class="table-wrap"><table class="paper-table"><thead><tr><th>No</th><th>Jenis</th><th>Jenis Anggaran</th><th>Anggaran</th><th>Sub Total</th></tr></thead><tbody>${body}<tr><th colspan="3">TOTAL</th><th></th><th>${formatCurrency(groups.reduce((sum,g)=>sum+g.subtotal,0))}</th></tr></tbody></table></div>`;
+    }
+    if(field.input_type==='repeater'){
+      const columns=Array.isArray(field.item_fields)?field.item_fields:(Array.isArray(field.columns)?field.columns:[]);
+      const keys=columns.map(c=>typeof c==='string'?c:c.key);const labels=columns.map(c=>typeof c==='string'?c:c.label||c.key);
+      if(!keys.length&&rows.length)Object.keys(rows[0]).filter(k=>k!=='id').forEach(k=>{keys.push(k);labels.push(k);});
+      return `<div class="table-wrap"><table class="paper-table"><thead><tr><th>No</th>${labels.map(x=>`<th>${escapeHtml(x)}</th>`).join('')}</tr></thead><tbody>${rows.map((row,i)=>`<tr><td>${i+1}</td>${keys.map(k=>`<td>${escapeHtml(row&&row[k]!=null?row[k]:'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }
+    return escapeHtml(fieldValueText(field.value)||'—');
+  }
+  function inputForField(section,field){
+    const key=escapeHtml(field.key);const value=field.value==null?'':field.value;const disabled=field.is_editable===false?' disabled':'';
+    const label=`<label class="field-label" for="structured-${escapeHtml(section.id)}-${key}">${escapeHtml(fieldLabel(field))}${field.is_required?'<span aria-hidden="true"> *</span>':''}</label>`;
+    if(field.input_type==='repeater'||field.input_type==='budget_repeater'||field.input_type==='budget-repeater'){
+      const rows=Array.isArray(value)?value:[];const budget=field.input_type!=='repeater';
+      const columns=budget?[{key:'group',label:field.config.group_label||'Jenis'},{key:'item',label:field.config.item_label||'Jenis Anggaran'},{key:'amount',label:field.config.amount_label||'Nominal',type:'number'}]:(Array.isArray(field.item_fields)?field.item_fields:(Array.isArray(field.columns)?field.columns:[])).map(c=>typeof c==='string'?{key:c,label:c}:{key:c.key,label:c.label||c.key,type:c.input_type||c.type});
+      const actualColumns=columns.length?columns:[{key:'item',label:'Isian'}];
+      const entries=rows.map((row,ri)=>`<div class="structured-repeater-row"><span class="repeater-index">${ri+1}</span>${actualColumns.map(col=>`<label class="sr-only" for="row-${escapeHtml(section.id)}-${key}-${ri}-${escapeHtml(col.key)}">${escapeHtml(col.label)}</label><input class="field-input" id="row-${escapeHtml(section.id)}-${key}-${ri}-${escapeHtml(col.key)}" data-repeater-cell="${escapeHtml(section.id)}|${key}|${ri}|${escapeHtml(col.key)}" type="${col.type==='number'?'number':'text'}" ${col.type==='number'?'step="0.01" min="0"':''} value="${escapeHtml(row&&row[col.key]!=null?row[col.key]:'')}" placeholder="${escapeHtml(col.label)}"${disabled}>`).join('')}<button class="btn btn-small btn-danger" type="button" data-remove-repeater="${escapeHtml(section.id)}|${key}|${ri}"${disabled}>Hapus</button></div>`).join('');
+      const budgetSummary=budget?budgetSummaryHtml(rows,section.id,key):'';
+      return `<div class="field structured-field">${label}<div class="structured-repeater">${entries||'<div class="editor-meta">Belum ada baris.</div>'}</div><button class="btn btn-small" type="button" data-add-repeater="${escapeHtml(section.id)}|${key}"${disabled}>＋ Tambah baris</button>${budgetSummary}</div>`;
+    }
+    let input='';
+    if(field.input_type==='textarea')input=`<textarea class="field-input" id="structured-${escapeHtml(section.id)}-${key}" data-field-value="${escapeHtml(section.id)}|${key}"${disabled}>${escapeHtml(value)}</textarea>`;
+    else if(field.input_type==='select'||field.input_type==='asset'){
+      const options=field.input_type==='asset'?state.assets.map(a=>({value:a.asset_id,label:a.file_name})):(Array.isArray(field.options)?field.options:[]).map(o=>typeof o==='string'?{value:o,label:o}:{value:o.value,label:o.label||o.value});
+      input=`<select class="field-select" id="structured-${escapeHtml(section.id)}-${key}" data-field-value="${escapeHtml(section.id)}|${key}"${disabled}><option value="">Pilih ${escapeHtml(fieldLabel(field).toLowerCase())}</option>${options.map(o=>`<option value="${escapeHtml(o.value)}" ${String(value)===String(o.value)?'selected':''}>${escapeHtml(o.label)}</option>`).join('')}</select>`;
+    }else input=`<input class="field-input" id="structured-${escapeHtml(section.id)}-${key}" data-field-value="${escapeHtml(section.id)}|${key}" type="${field.input_type==='number'?'number':'text'}" ${field.input_type==='number'?'step="any"':''} value="${escapeHtml(value)}"${disabled}>`;
+    const locked=field.is_editable===false?'<small class="editor-meta">Isian permanen · hanya baca</small>':'';
+    return `<div class="field structured-field">${label}${input}${locked}</div>`;
+  }
+  function budgetSummaryHtml(rows,sectionId,key){
+    const groups=[];const byGroup=new Map();
+    rows.forEach(row=>{const name=String(row.group||'');if(!byGroup.has(name)){const g={name,subtotal:0};groups.push(g);byGroup.set(name,g);}byGroup.get(name).subtotal+=Number(row.amount)||0;});
+    const total=groups.reduce((sum,g)=>sum+g.subtotal,0);
+    return `<div class="budget-totals" data-budget-total="${escapeHtml(sectionId)}|${escapeHtml(key)}">${groups.map((g,i)=>`<div><span>${i+1}. ${escapeHtml(g.name||'Jenis belum diisi')}</span><strong>${formatCurrency(g.subtotal)}</strong></div>`).join('')}<div class="budget-grand-total"><span>Total RAB</span><strong>${formatCurrency(total)}</strong></div></div>`;
+  }
+  function formatCurrency(value){return 'Rp '+Number(value||0).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});}
   function markDirty() {
     state.dirty = true; state.dirtyRevision += 1;
     // Keep the editor responsive: local recovery is debounced, not serialized on every keystroke.
@@ -163,8 +218,29 @@
   function render() {
     const host=document.getElementById('main-content');if(!host||!state.document)return;
     const doc=state.document;const isLPJ=doc.doc_type==='lpj';
+    if(Number(doc.template_schema_version)>=2&&!doc._schemaHydrated&&!(doc.sections||[]).every(s=>Array.isArray(s.fields)&&s.fields.length)){
+      doc._schemaHydrated=true;
+      A.getTemplateSchema(window.RUANG_SEKRETARIS_AUTH.token(),doc.template_id).then(template=>{
+        const byKey=new Map((template.sections||[]).map(section=>[section.key,section]));
+        doc.sections=(doc.sections||[]).map((section,index)=>{
+          const schema=byKey.get(section.key)||(template.sections||[])[index];if(!schema)return section;
+          const existing=new Map((section.fields||[]).map(field=>[field.key,field]));
+          const fields=(schema.fields||[]).map(field=>{const previous=existing.get(field.key);const value=previous&&previous.value!==undefined?previous.value:(field.default_value===undefined?'':JSON.parse(JSON.stringify(field.default_value)));return Object.assign({},field,previous||{},{value,config:field.config||{}});});
+          return Object.assign({},section,{key:schema.key,title:schema.title,fields});
+        });
+        render();
+      }).catch(error=>{doc._schemaHydrated=false;window.RUANG_SEKRETARIS_APP.toast('Schema template tidak dapat dimuat: '+error.message,'error');});
+    }
+    if(!state.assetsLoaded&&doc.sections.some(s=>(s.fields||[]).some(f=>f.input_type==='asset'))){
+      state.assetsLoaded=true;A.listAssets(window.RUANG_SEKRETARIS_AUTH.token()).then(items=>{state.assets=items||[];render();}).catch(error=>{window.RUANG_SEKRETARIS_APP.toast('Pustaka aset tidak dapat dimuat: '+error.message,'error');});
+    }
     const outline=doc.sections.map((s,i)=>`<button class="outline-item ${i===0?'active':''}" data-scroll-section="${escapeHtml(s.id)}">${escapeHtml(s.title)}</button>`).join('');
     const pages=doc.sections.map((s,i)=>{
+      if(Array.isArray(s.fields)&&s.fields.length){
+        const inputs=s.fields.map(field=>inputForField(s,field)).join('');
+        const preview=s.fields.map(field=>`<div class="preview-field"><strong>${escapeHtml(fieldLabel(field))}</strong><div data-preview-value="${escapeHtml(field.key)}">${previewValueHtml(field)}</div></div>`).join('');
+        return `<section class="paper" id="paper-${escapeHtml(s.id)}" data-paper="${escapeHtml(s.id)}"><div class="paper-section"><h2 class="structured-heading">${escapeHtml(s.title)}</h2><div class="structured-fields">${inputs}</div><div class="structured-preview" data-structured-preview="${escapeHtml(s.id)}"><h3>Pratinjau bagian</h3>${preview}</div></div><div class="paper-page-number">${String(i+1).padStart(2,'0')}</div></section>`;
+      }
       const isCover=s.kind==='cover'||s.key==='cover';
       const table=s.table&&s.table.length?`<div class="table-wrap"><table class="paper-table"><tbody>${s.table.map((row,ri)=>`<tr>${row.map((cell,ci)=>ri===0?`<th><textarea class="table-cell-input" data-table-cell="${escapeHtml(s.id)}|${ri}|${ci}">${escapeHtml(cell)}</textarea></th>`:`<td><textarea class="table-cell-input" data-table-cell="${escapeHtml(s.id)}|${ri}|${ci}">${escapeHtml(cell)}</textarea></td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'';
       const images=(s.images||[]).map(im=>`<div class="image-block">${im.preview_url?`<img src="${im.preview_url}" alt="Foto kegiatan">`:`<div class="empty-icon">▧</div>`}<small>${escapeHtml(im.file_name||'Foto kegiatan')} · ${im.status==='expired'||im.source_deleted?'Sumber foto sudah dihapus':im.status==='uploaded'?'Tersimpan di Drive':im.status==='queued'||im.status==='uploading'?'Menunggu unggah':'Foto tertanam di dokumen'}</small>${im.archive_doc_id?`<a class="btn btn-small btn-blue" href="https://docs.google.com/document/d/${encodeURIComponent(im.archive_doc_id)}/edit" target="_blank" rel="noopener">Lihat foto di salinan arsip</a>`:''}</div>`).join('');
@@ -181,6 +257,10 @@
     document.querySelectorAll('[data-content]').forEach(el=>el.addEventListener('input',()=>{const s=state.document.sections.find(x=>x.id===el.dataset.content);if(s){s.content=el.value;markDirty();}}));
     document.querySelectorAll('[data-section-title]').forEach(el=>el.addEventListener('input',()=>{const s=state.document.sections.find(x=>x.id===el.dataset.sectionTitle);if(s){s.title=el.value;markDirty();}}));
     document.querySelectorAll('[data-table-cell]').forEach(el=>el.addEventListener('input',()=>{const [sid,ri,ci]=el.dataset.tableCell.split('|');const s=state.document.sections.find(x=>x.id===sid);if(s&&s.table&&s.table[Number(ri)]){s.table[Number(ri)][Number(ci)]=el.value;markDirty();}}));
+    document.querySelectorAll('[data-field-value]').forEach(el=>el.addEventListener('input',()=>{const [sid,key]=el.dataset.fieldValue.split('|');const section=state.document.sections.find(x=>x.id===sid);const field=section&&section.fields.find(x=>x.key===key);if(field&&field.is_editable!==false){field.value=el.type==='number'?(el.value===''?'':Number(el.value)):el.value;markDirty();updateStructuredPreview(section);}}));
+    document.querySelectorAll('[data-repeater-cell]').forEach(el=>el.addEventListener('input',()=>{const [sid,key,rowIndex,column]=el.dataset.repeaterCell.split('|');const section=state.document.sections.find(x=>x.id===sid);const field=section&&section.fields.find(x=>x.key===key);if(!field||field.is_editable===false)return;const row=field.value&&field.value[Number(rowIndex)];if(!row)return;row[column]=el.type==='number'?(el.value===''?'':Number(el.value)):el.value;markDirty();updateStructuredPreview(section);if(field.input_type!=='repeater')updateBudgetTotals(section,field);}));
+    document.querySelectorAll('[data-add-repeater]').forEach(el=>el.addEventListener('click',()=>{const [sid,key]=el.dataset.addRepeater.split('|');const section=state.document.sections.find(x=>x.id===sid);const field=section&&section.fields.find(x=>x.key===key);if(!field||field.is_editable===false)return;field.value=Array.isArray(field.value)?field.value:[];field.value.push(field.input_type==='repeater'?Object.fromEntries((field.item_fields||field.columns||[]).map(c=>[typeof c==='string'?c:c.key,''])):{group:'',item:'',amount:''});markDirty();render();}));
+    document.querySelectorAll('[data-remove-repeater]').forEach(el=>el.addEventListener('click',()=>{const [sid,key,index]=el.dataset.removeRepeater.split('|');const section=state.document.sections.find(x=>x.id===sid);const field=section&&section.fields.find(x=>x.key===key);if(!field||field.is_editable===false)return;field.value.splice(Number(index),1);markDirty();render();}));
     document.querySelectorAll('[data-remove-section]').forEach(el=>el.addEventListener('click',()=>{if(!confirm('Hapus bagian ini dari dokumen?'))return;state.document.sections=state.document.sections.filter(x=>x.id!==el.dataset.removeSection);markDirty();render();}));
     document.querySelectorAll('[data-scroll-section]').forEach(el=>el.addEventListener('click',()=>{document.getElementById('paper-'+el.dataset.scrollSection)?.scrollIntoView({behavior:'smooth',block:'start'});document.querySelectorAll('.outline-item').forEach(x=>x.classList.remove('active'));el.classList.add('active');}));
     document.querySelectorAll('[data-add-photo]').forEach(el=>el.addEventListener('click',()=>document.querySelector(`[data-photo-input="${el.dataset.addPhoto}"]`)?.click()));
@@ -192,6 +272,13 @@
     document.getElementById('export-google')?.addEventListener('click',()=>exportDocument('google'));
     document.getElementById('export-docx')?.addEventListener('click',()=>exportDocument(state.document.doc_type==='sheet'?'xlsx':state.document.doc_type==='slides'?'pptx':'docx'));
     document.getElementById('export-pdf')?.addEventListener('click',()=>exportDocument('pdf'));
+  }
+  function updateStructuredPreview(section){
+    const host=document.querySelector(`[data-structured-preview="${section.id}"]`);if(!host)return;
+    section.fields.forEach(field=>{const el=host.querySelector(`[data-preview-value="${CSS.escape(field.key)}"]`);if(el)el.innerHTML=previewValueHtml(field);});
+  }
+  function updateBudgetTotals(section,field){
+    const marker=section.id+'|'+field.key;const host=Array.from(document.querySelectorAll('[data-budget-total]')).find(el=>el.dataset.budgetTotal===marker);if(host)host.outerHTML=budgetSummaryHtml(field.value||[],section.id,field.key);
   }
   function addSection(){const title=prompt('Nama bagian dokumen:');if(!title)return;state.document.sections.push({id:uid(),key:uid(),title,content:'Tuliskan isi bagian ini.',table:[],images:[]});markDirty();render();}
   function workspaceUrl(doc){const id=doc.workspace_file_id||doc.google_doc_id;if(!id)return '';const type=doc.doc_type==='sheet'?'spreadsheets':doc.doc_type==='slides'?'presentation':'document';return `https://docs.google.com/${type}/d/${encodeURIComponent(id)}/edit`;}

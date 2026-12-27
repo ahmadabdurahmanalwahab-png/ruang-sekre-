@@ -17,6 +17,8 @@ const SCHEMA = {
   Categories: ['category_id','name','sort_order','status','created_at','updated_at'],
   Templates: ['template_id','name','doc_type','category_id','description','version','status','config_json','created_at','updated_at','updated_by'],
   Template_Sections: ['section_id','template_id','section_key','title','sort_order','is_optional','config_json','status'],
+  Template_Fields: ['field_id','template_id','section_key','field_key','label','input_type','default_value','is_editable','is_required','sort_order','options_json','config_json','status','created_at','updated_at','updated_by'],
+  Template_Versions: ['version_id','template_id','version','snapshot_json','created_at','created_by','note'],
   Documents: ['document_id','title','doc_type','template_id','category_id','activity_name','academic_year','status','content_file_id','google_doc_id','archive_doc_id','workspace_file_id','workspace_file_url','owner_user_id','owner_name','created_at','updated_at','archived_at'],
   Document_Versions: ['version_id','document_id','version_no','content_file_id','created_at','created_by','note'],
   Assets: ['asset_id','file_name','mime_type','size_bytes','drive_file_id','purpose','document_id','uploaded_by','uploaded_at','expires_at','embedded_document_id','cleanup_status','is_active','deleted_at'],
@@ -54,6 +56,9 @@ function doPost(e) {
     const dispatch = function(){
       switch (action) {
         case 'init': return init_(req);
+        case 'listTemplates': return listTemplates_(req);
+        case 'getTemplateSchema': return getTemplateSchemaAction_(req);
+        case 'saveTemplateSchema': return saveTemplateSchema_(req);
         case 'listDocuments': return listDocuments_(req);
         case 'getDocument': return getDocument_(req);
         case 'saveDocument': return saveDocument_(req);
@@ -70,7 +75,7 @@ function doPost(e) {
         default: throw new Error('Aksi Ruang Sekretaris OSIM tidak dikenal.');
       }
     };
-    const mutating=['saveDocument','archiveDocument','uploadActivityPhoto','uploadBrandAsset','exportGoogleDoc','exportFile','saveBranding','importTemplate','updateTemplate'].indexOf(action)>=0;
+    const mutating=['saveDocument','archiveDocument','uploadActivityPhoto','uploadBrandAsset','exportGoogleDoc','exportFile','saveBranding','importTemplate','updateTemplate','saveTemplateSchema'].indexOf(action)>=0;
     const data=mutating?withScriptLock_(dispatch):dispatch();
     return json_({ok:true,data:data});
   } catch (err) {
@@ -110,6 +115,24 @@ function setupDatabase() {
   return {spreadsheet_url:ss.getUrl(), spreadsheet_id:ss.getId(), folders_ready:true, trigger_installed:true};
 }
 
+function migrateTemplateV2() {
+  const ss=getDb_();
+  ['Template_Fields','Template_Versions'].forEach(function(name){
+    let sh=ss.getSheetByName(name);
+    if(!sh)sh=ss.insertSheet(name);
+    const headers=SCHEMA[name];
+    if(sh.getLastRow()===0||sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getValues()[0].every(v=>!String(v||'').trim())){
+      sh.getRange(1,1,1,headers.length).setValues([headers]);
+    }else{
+      const current=sh.getRange(1,1,1,sh.getLastColumn()).getValues()[0].map(String);
+      const missing=headers.filter(h=>current.indexOf(h)<0);
+      if(missing.length)sh.getRange(1,current.length+1,1,missing.length).setValues([missing]);
+    }
+    sh.setFrozenRows(1);
+  });
+  return {spreadsheet_id:ss.getId(),sheets:['Template_Fields','Template_Versions'],seed_required:true};
+}
+
 function installPhotoCleanupTrigger() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'cleanupExpiredActivityPhotos').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'backupSecretaryDatabase').forEach(t => ScriptApp.deleteTrigger(t));
@@ -138,12 +161,34 @@ function seedDefaults_() {
 function init_(req) {
   const actor = authUser_(req.token);
   const categories = readRows_('Categories').filter(r => r.status !== 'archived');
-  const templates = readRows_('Templates').filter(r => r.status === 'active').map(function(t){
-    let config={};try{config=JSON.parse(t.config_json||'{}');}catch(_){}
-    return {template_id:t.template_id,name:t.name,doc_type:t.doc_type,category_id:t.category_id,description:t.description,version:t.version,status:t.status,config:config};
-  });
+  const templateSections=readRows_('Template_Sections');const templateFields=readRows_('Template_Fields');
+  const templates = readRows_('Templates').filter(r => r.status === 'active').map(t=>templateForClient_(t,templateSections,templateFields));
   const docs = readRows_('Documents').filter(r => r.status !== 'archived');
   return {user:actor, categories:categories, templates:templates, branding:getBranding_(), stats:{documents:docs.length,templates:templates.length}};
+}
+function listTemplates_(req){authUser_(req.token);const sections=readRows_('Template_Sections');const fields=readRows_('Template_Fields');return readRows_('Templates').filter(r=>r.status!=='archived').map(t=>templateForClient_(t,sections,fields));}
+function getTemplateSchemaAction_(req){
+  authUser_(req.token);
+  const id=String(req.template_id||'');
+  const row=findById_('Templates','template_id',id);
+  if(!row)throw new Error('Template tidak ditemukan.');
+  return templateForClient_(row);
+}
+function templateForClient_(t,allSections,allFields){
+  let config={};try{config=JSON.parse(t.config_json||'{}');}catch(_){}
+  allSections=allSections||readRows_('Template_Sections');allFields=allFields||readRows_('Template_Fields');
+  const sections=allSections.filter(s=>String(s.template_id)===String(t.template_id)&&s.status!=='archived').sort((a,b)=>Number(a.sort_order)-Number(b.sort_order)).map(function(s){
+    let section={};try{section=JSON.parse(s.config_json||'{}');}catch(_){}
+    const fields=allFields.filter(f=>String(f.template_id)===String(t.template_id)&&String(f.section_key)===String(s.section_key)&&f.status!=='archived').sort((a,b)=>Number(a.sort_order)-Number(b.sort_order)).map(function(f){
+      let options=[],fieldConfig={};try{options=JSON.parse(f.options_json||'[]');}catch(_){}
+      try{fieldConfig=JSON.parse(f.config_json||'{}');}catch(_){}
+      let defaultValue=f.default_value;
+      if(typeof defaultValue==='string'&&/^[\[{]/.test(defaultValue)){try{defaultValue=JSON.parse(defaultValue);}catch(_){}}
+      return Object.assign(fieldConfig,{key:f.field_key,label:f.label,input_type:f.input_type,default_value:defaultValue,is_editable:f.is_editable!=='FALSE',is_required:f.is_required==='TRUE',options:options});
+    });
+    return Object.assign(section,{key:s.section_key,title:s.title,optional:s.is_optional==='true',fields:fields});
+  });
+  return {template_id:t.template_id,name:t.name,doc_type:t.doc_type,category_id:t.category_id,description:t.description,version:t.version,status:t.status,schema_version:Number(config.schema_version||config.template_schema_version||1),config:config,sections:sections.length?sections:(Array.isArray(config.sections)?config.sections:[])};
 }
 function listDocuments_(req) {
   authUser_(req.token);
@@ -182,14 +227,15 @@ function saveDocument_(req) {
   const id = String(doc.document_id || Utilities.getUuid());
   const existing = findById_('Documents','document_id',id);
   const now = new Date().toISOString();
-  const safeSections = doc.sections.map(function(section){
+  const normalizedSections=applyTemplateSchemaToDocument_(doc);
+  const safeSections = normalizedSections.map(function(section){
     const safe = Object.assign({}, section);
     safe.images = (section.images || []).map(function(image){
       return {id:String(image.id||''),asset_id:String(image.asset_id||''),file_name:String(image.file_name||''),caption:String(image.caption||''),expires_at:String(image.expires_at||''),status:String(image.status||'')};
     });
     return safe;
   });
-  const content = {sections:safeSections,doc_type:String(doc.doc_type||'proposal'),template_id:String(doc.template_id||''),activity_name:String(doc.activity_name||''),academic_year:String(doc.academic_year||''),title:String(doc.title||'')};
+  const content = {sections:safeSections,doc_type:String(doc.doc_type||'proposal'),template_id:String(doc.template_id||''),template_schema_version:Number(doc.template_schema_version||1),activity_name:String(doc.activity_name||''),academic_year:String(doc.academic_year||''),title:String(doc.title||'')};
   const json = JSON.stringify(content);
   if (json.length > 450000) throw new Error('Isi dokumen terlalu besar. Kurangi ukuran teks atau jumlah tabel. Foto disimpan terpisah di Drive.');
   const folder = folderByName_('02 - Dokumen Aktif');
@@ -217,6 +263,44 @@ function saveDocument_(req) {
   upsertByKey_('Documents','document_id',row);
   audit_(actor,existing?'autosave':'create','Documents',id,'Dokumen disimpan melalui editor.');
   return {document_id:id,updated_at:now,status:row.status};
+}
+function applyTemplateSchemaToDocument_(doc){
+  const schemaSections=readRows_('Template_Sections').filter(s=>String(s.template_id)===String(doc.template_id)&&s.status!=='archived').sort((a,b)=>Number(a.sort_order)-Number(b.sort_order));
+  const schemaFields=readRows_('Template_Fields').filter(f=>String(f.template_id)===String(doc.template_id)&&f.status!=='archived');
+  if(!schemaFields.length)return doc.sections;
+  const incoming={};doc.sections.forEach(s=>{incoming[String(s.key||'')]=s;});
+  return schemaSections.map(function(section){
+    let sectionConfig={};try{sectionConfig=JSON.parse(section.config_json||'{}');}catch(_){}
+    const source=incoming[String(section.section_key)]||{};
+    const submitted={};sectionFields_(source).forEach(f=>{submitted[String(f.key||f.field_key||'')]=f;});
+    const fields=schemaFields.filter(f=>String(f.section_key)===String(section.section_key)&&f.status!=='archived').sort((a,b)=>Number(a.sort_order)-Number(b.sort_order)).map(function(def){
+      let config={};let options=[];try{config=JSON.parse(def.config_json||'{}');}catch(_){}
+      try{options=JSON.parse(def.options_json||'[]');}catch(_){}
+      const defaultValue=parseTemplateValue_(def.default_value);
+      const incomingField=submitted[String(def.field_key)]||{};
+      let value=def.is_editable==='FALSE'?defaultValue:(Object.prototype.hasOwnProperty.call(incomingField,'value')?incomingField.value:defaultValue);
+      if(['budget_repeater','budget-repeater'].indexOf(def.input_type)>=0)value=(Array.isArray(value)?value:[]).map(row=>{
+        const amount=row.amount===''||row.amount==null?'':Number(row.amount);
+        if(amount!==''&&(!Number.isFinite(amount)||amount<0))throw new Error('Nominal RAB harus berupa angka nol atau lebih.');
+        return {group:String(row.group||''),item:String(row.item||''),amount:amount};
+      });
+      else if(def.input_type==='repeater'){
+        const columns=Array.isArray(config.item_fields)?config.item_fields:(Array.isArray(config.columns)?config.columns:[]);
+        const keys=columns.map(c=>typeof c==='string'?c:String(c.key||'')).filter(Boolean);
+        if(keys.length&&Array.isArray(value))value=value.map(row=>{const clean={};keys.forEach(k=>clean[k]=row&&Object.prototype.hasOwnProperty.call(row,k)?row[k]:'');return clean;});
+        else if(!Array.isArray(value))value=[];
+      }
+      const empty=value===null||value===undefined||(typeof value==='string'&&!value.trim())||(Array.isArray(value)&&value.length===0);
+      if(def.is_required==='TRUE'&&empty)throw new Error('Isian wajib diisi: '+String(def.label||def.field_key)+'.');
+      return {key:def.field_key,label:def.label,input_type:def.input_type,value:value,is_editable:def.is_editable!=='FALSE',is_required:def.is_required==='TRUE',options:options,config:config};
+    });
+    return Object.assign({},source,sectionConfig,{key:section.section_key,title:section.title,fields:fields});
+  });
+}
+function parseTemplateValue_(value){
+  if(typeof value!=='string')return value;
+  if(/^[\[{]/.test(value)){try{return JSON.parse(value);}catch(_){}}
+  return value;
 }
 function archiveDocument_(req) {
   const actor = authUser_(req.token);
@@ -372,6 +456,13 @@ function buildGoogleSheet_(docRow,actor){
     sh.getRange('A1').setValue(section.title||'');sh.getRange('A1').setFontWeight('bold').setFontSize(14).setFontColor('#2F766D');
     if(section.content){sh.getRange(3,1,Math.max(1,String(section.content).split(/\r?\n/).length),1).setValues(String(section.content).split(/\r?\n/).map(line=>[line]));}
     if(section.table&&section.table.length){const start=String(section.content||'').split(/\r?\n/).length+5;sh.getRange(start,1,section.table.length,Math.max.apply(null,section.table.map(r=>r.length))).setValues(section.table.map(r=>r.map(v=>String(v==null?'':v))));sh.getRange(start,1,1,Math.max.apply(null,section.table.map(r=>r.length))).setBackground('#DFF1EB').setFontWeight('bold');}
+    const structured=sectionExportRows_(section);
+    if(structured.length){const start=sh.getLastRow()+2;sh.getRange(start,1,structured.length,Math.max.apply(null,structured.map(r=>r.length))).setValues(structured);sh.getRange(start,1,1,Math.max.apply(null,structured.map(r=>r.length))).setBackground('#DFF1EB').setFontWeight('bold');}
+    sectionFields_(section).forEach(function(field){
+      if(['repeater','budget_repeater','budget-repeater'].indexOf(field.input_type)>=0)return;
+      const line=String(field.label||field.key||'Isian')+': '+fieldValueText_(field.value,field);
+      sh.appendRow([line]);
+    });
     sh.getDataRange().setWrap(true);sh.autoResizeColumns(1,Math.max(1,sh.getLastColumn()));
   });
   if(!usedFirst)first.getRange('A1').setValue(docRow.title);
@@ -387,6 +478,8 @@ function buildGoogleSlides_(docRow,actor){
   (data.sections||[]).filter(s=>s.key!=='cover'&&s.kind!=='cover').forEach(function(section){
     const slide=pres.appendSlide(SlidesApp.PredefinedLayout.BLANK);slide.insertTextBox(String(section.title||''),38,28,650,48).getText().getTextStyle().setFontSize(22).setBold(true).setForegroundColor('#2F766D');
     let body=String(section.content||'');if(section.table&&section.table.length)body+='\n\n'+section.table.map(r=>r.join(' | ')).join('\n');
+    sectionFields_(section).forEach(function(field){if(['repeater','budget_repeater','budget-repeater'].indexOf(field.input_type)>=0)return;body+='\n\n'+String(field.label||field.key||'Isian')+':\n'+fieldValueText_(field.value,field);});
+    const structured=sectionExportRows_(section);if(structured.length)body+='\n\n'+structured.map(r=>r.join(' | ')).join('\n');
     slide.insertTextBox(body,45,100,630,275).getText().getTextStyle().setFontSize(13).setForegroundColor('#18333C');
     (section.images||[]).forEach(img=>{if(img.asset_id){const a=findById_('Assets','asset_id',img.asset_id);if(a&&a.drive_file_id)slide.insertImage(DriveApp.getFileById(a.drive_file_id).getBlob()).setWidth(220);}});
   });
@@ -408,10 +501,12 @@ function buildGoogleDoc_(docRow, actor, isRetentionSnapshot) {
     const isCover=section.key==='cover'||section.kind==='cover';
     if(index>0)body.appendPageBreak();
     if(isCover){
-      const coverLines=String(section.content||docRow.title).split(/\r?\n/);
+      const coverFields=sectionFields_(section);
+      const logoField=coverFields.find(f=>f.key==='cover_logo_asset_id'||f.key==='logo');
+      const coverLines=coverFields.length?coverFields.filter(f=>f.input_type!=='asset'&&f.value!==''&&f.value!=null).map(f=>fieldValueText_(f.value,f)):String(section.content||docRow.title).split(/\r?\n/);
       coverLines.forEach(function(line,i){const p=body.appendParagraph(line||'');p.setAlignment(DocumentApp.HorizontalAlignment.CENTER);p.setSpacingAfter(8);if(i<3){p.setBold(true);p.setFontSize(i===0?16:13);}else p.setFontSize(11);});
       body.appendParagraph('');
-      const logoId=getBranding_().cover_logo_asset_id;const logo=logoId?findById_('Assets','asset_id',logoId):null;
+      const logoId=logoField&&logoField.value?String(logoField.value):getBranding_().cover_logo_asset_id;const logo=logoId?findById_('Assets','asset_id',logoId):null;
       if(logo&&logo.drive_file_id){const logoParagraph=body.appendParagraph('');logoParagraph.setAlignment(DocumentApp.HorizontalAlignment.CENTER);logoParagraph.appendInlineImage(DriveApp.getFileById(logo.drive_file_id).getBlob()).setWidth(145);}
       else body.appendParagraph('LOGO OSIM / MAN 1 MESUJI').setAlignment(DocumentApp.HorizontalAlignment.CENTER).setForegroundColor('#557B6F');
       return;
@@ -419,6 +514,13 @@ function buildGoogleDoc_(docRow, actor, isRetentionSnapshot) {
     const heading=body.appendParagraph(String(section.title||'Bagian Dokumen'));heading.setHeading(DocumentApp.ParagraphHeading.HEADING2);heading.setBold(true).setForegroundColor('#245D52');
     String(section.content||'').split(/\r?\n/).forEach(function(line){const p=body.appendParagraph(line);p.setFontSize(10).setLineSpacing(1.3).setSpacingAfter(5);});
     if(section.table&&section.table.length){const table=body.appendTable(section.table.map(row=>row.map(v=>String(v==null?'':v))));table.setBorderWidth(0.6);}
+    sectionFields_(section).forEach(function(field){
+      if(['repeater','budget_repeater','budget-repeater'].indexOf(field.input_type)>=0)return;
+      const value=fieldValueText_(field.value,field);if(!value)return;
+      const p=body.appendParagraph(String(field.label||field.key||'Isian')+': '+value);p.setFontSize(10).setLineSpacing(1.3).setSpacingAfter(5);
+    });
+    const structured=sectionExportRows_(section);
+    if(structured.length){const table=body.appendTable(structured.map(row=>row.map(v=>String(v==null?'':v))));table.setBorderWidth(0.6);}
     (section.images||[]).forEach(function(image){
       if(!image.asset_id)return;
       const asset=findById_('Assets','asset_id',String(image.asset_id));if(!asset||!asset.drive_file_id)return;
@@ -436,6 +538,46 @@ function buildGoogleDoc_(docRow, actor, isRetentionSnapshot) {
   if(!isRetentionSnapshot)audit_(actor,'export_google_doc','Documents',docRow.document_id,'Salinan Google Docs dibuat/diperbarui.');
   return doc.getUrl();
 }
+
+function sectionFields_(section){return Array.isArray(section&&section.fields)?section.fields:[];}
+function fieldValueText_(value,field){
+  if(value===null||value===undefined)return '';
+  if(Array.isArray(value))return value.map(function(row){return typeof row==='object'?Object.keys(row).filter(k=>k!=='id').map(k=>String(row[k]||'')).filter(Boolean).join(' — '):String(row);}).join('\n');
+  if(typeof value==='object')return Object.keys(value).map(k=>String(value[k]||'')).filter(Boolean).join(' — ');
+  return String(value);
+}
+function sectionExportRows_(section){
+  const fields=sectionFields_(section);const repeating=fields.filter(f=>['repeater','budget_repeater','budget-repeater'].indexOf(f.input_type)>=0);
+  if(!repeating.length)return [];
+  const output=[];
+  repeating.forEach(function(field,index){
+    const rows=Array.isArray(field.value)?field.value:[];
+    let table;
+    if(field.input_type==='budget_repeater'||field.input_type==='budget-repeater'){
+      const groups=[];const groupIndex={};
+      rows.forEach(function(row){
+        const group=String(row.group||'');
+        if(!Object.prototype.hasOwnProperty.call(groupIndex,group)){groupIndex[group]=groups.length;groups.push({group:group,items:[],subtotal:0});}
+        const amount=Number(row.amount)||0;groups[groupIndex[group]].items.push({item:String(row.item||''),amount:amount});groups[groupIndex[group]].subtotal+=amount;
+      });
+      table=[['No','Jenis','Jenis Anggaran','Anggaran (Rp)','Sub Total (Rp)']];
+      groups.forEach(function(group,i){group.items.forEach(function(item,j){table.push([j===0?String(i+1):'',j===0?group.group:'',item.item,formatRupiah_(item.amount),j===group.items.length-1?formatRupiah_(group.subtotal):'']);});});
+      table.push(['','','TOTAL','',formatRupiah_(groups.reduce((sum,group)=>sum+group.subtotal,0))]);
+    }else{
+      const config=field.config||{};const columns=Array.isArray(config.item_fields)?config.item_fields:(Array.isArray(config.columns)?config.columns:(Array.isArray(field.item_fields)?field.item_fields:(Array.isArray(field.columns)?field.columns:[])));
+      const keys=columns.length?columns.map(c=>typeof c==='string'?c:c.key):Object.keys(rows[0]||{}).filter(k=>k!=='id');
+      const labels=columns.length?columns.map(c=>typeof c==='string'?c:(c.label||c.key)):keys;
+      table=keys.length?[labels].concat(rows.map(function(row,i){return keys.map(function(key){return key==='number'?String(i+1):String(row&&row[key]!=null?row[key]:'');});})):[];
+    }
+    if(!table.length)return;
+    if(repeating.length>1)output.push([String(field.label||field.key||('Rincian '+(index+1)))]);
+    table.forEach(row=>output.push(row));
+  });
+  if(!output.length)return [];
+  const width=Math.max.apply(null,output.map(row=>row.length));
+  return output.map(row=>row.concat(new Array(width-row.length).fill('')));
+}
+function formatRupiah_(value){return 'Rp '+Number(value||0).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});}
 
 function cleanupExpiredActivityPhotos() {
   const cutoff=Date.now();let deleted=0,skipped=0,failed=0;
@@ -503,11 +645,46 @@ function importTemplate_(req) {
   const now=new Date().toISOString();const config=JSON.stringify(t);if(config.length>200000)throw new Error('Paket template terlalu besar.');
   const categoryId=String(t.category_id||'activity');
   if(!findById_('Categories','category_id',categoryId))upsertByKey_('Categories','category_id',{category_id:categoryId,name:String(t.category_name||'Dokumen Lainnya'),sort_order:readRows_('Categories').length+1,status:'active',created_at:now,updated_at:now});
-  const row={template_id:String(t.template_id),name:String(t.name),doc_type:String(t.doc_type),category_id:categoryId,description:String(t.description||''),version:String(t.version||'1.0'),status:'active',config_json:config,created_at:now,updated_at:now,updated_by:actor.user_id};upsertTemplate_(row);
-  if(t.sections&&Array.isArray(t.sections))t.sections.forEach((s,i)=>appendObject_('Template_Sections',{section_id:Utilities.getUuid(),template_id:row.template_id,section_key:String(s.key||'section-'+(i+1)),title:String(s.title||'Bagian '+(i+1)),sort_order:i+1,is_optional:String(!!s.optional),config_json:JSON.stringify(s),status:'active'}));
-  audit_(actor,'template_import','Templates',row.template_id,'Template baru diimpor.');return {template_id:row.template_id,name:row.name};
+  const existing=findById_('Templates','template_id',String(t.template_id));
+  const row={template_id:String(t.template_id),name:String(t.name),doc_type:String(t.doc_type),category_id:categoryId,description:String(t.description||''),version:String(t.version||'1.0'),status:'active',config_json:config,created_at:existing?existing.created_at:now,updated_at:now,updated_by:actor.user_id};
+  const schema=saveTemplateStructure_(t,row,actor,now,!!existing&&existing.config_json!==config);
+  upsertTemplate_(row);
+  audit_(actor,'template_import','Templates',row.template_id,existing?'Struktur template diperbarui tanpa menggandakan baris.':'Template baru diimpor.');return {template_id:row.template_id,name:row.name,sections:schema.sections,fields:schema.fields};
 }
-function updateTemplate_(req){const actor=authUser_(req.token);requireSuperAdmin_(actor);const t=req.template;if(!t||!t.template_id)throw new Error('Template tidak valid.');const old=findById_('Templates','template_id',String(t.template_id));if(!old)throw new Error('Template tidak ditemukan.');Object.keys(t).forEach(k=>{if(Object.prototype.hasOwnProperty.call(old,k)&&!['template_id','created_at'].includes(k))old[k]=t[k];});old.updated_at=new Date().toISOString();old.updated_by=actor.user_id;upsertTemplate_(old);audit_(actor,'template_update','Templates',old.template_id,'Template diperbarui.');return old;}
+function updateTemplate_(req){const actor=authUser_(req.token);requireSuperAdmin_(actor);const t=req.template;if(!t||!t.template_id)throw new Error('Template tidak valid.');const old=findById_('Templates','template_id',String(t.template_id));if(!old)throw new Error('Template tidak ditemukan.');Object.keys(t).forEach(k=>{if(Object.prototype.hasOwnProperty.call(old,k)&&!['template_id','created_at','config_json'].includes(k))old[k]=t[k];});const now=new Date().toISOString();if(Array.isArray(t.sections)||Array.isArray(t.fields)){saveTemplateStructure_(t,old,actor,now,true);if(t.config)old.config_json=JSON.stringify(t.config);}old.updated_at=now;old.updated_by=actor.user_id;upsertTemplate_(old);audit_(actor,'template_update','Templates',old.template_id,'Template dan/atau struktur diperbarui.');return templateForClient_(old);}
+function saveTemplateSchema_(req){const actor=authUser_(req.token);requireSuperAdmin_(actor);const t=req.template;if(!t||!t.template_id)throw new Error('Schema template tidak valid.');const old=findById_('Templates','template_id',String(t.template_id));if(!old)throw new Error('Template tidak ditemukan.');if(!Array.isArray(t.sections))throw new Error('Schema harus berisi sections.');const now=new Date().toISOString();saveTemplateStructure_(t,old,actor,now,true);old.version=String(t.version||Number(old.version||0)+1);old.config_json=JSON.stringify(Object.assign({},JSON.parse(old.config_json||'{}'),{schema_version:Number(t.schema_version||2)}));old.updated_at=now;old.updated_by=actor.user_id;upsertTemplate_(old);audit_(actor,'template_schema_update','Templates',old.template_id,'Schema template disimpan.');return templateForClient_(old);}
+function saveTemplateStructure_(template,row,actor,now,snapshot){
+  const sectionDefs=Array.isArray(template.sections)?template.sections:[];
+  const externalFields=Array.isArray(template.fields)?template.fields:[];
+  if(snapshot&&(sectionDefs.length||externalFields.length)){
+    const oldSections=readRows_('Template_Sections').filter(s=>String(s.template_id)===String(row.template_id)&&s.status!=='archived');
+    const oldFields=readRows_('Template_Fields').filter(f=>String(f.template_id)===String(row.template_id)&&f.status!=='archived');
+    if(oldSections.length||oldFields.length){
+      const currentVersion=Number(row.version||0);const nextVersion=Number.isFinite(currentVersion)?String(currentVersion+1):String(row.version||'snapshot')+'-snapshot';
+      const previousTemplate=findById_('Templates','template_id',String(row.template_id))||row;
+      appendObject_('Template_Versions',{version_id:Utilities.getUuid(),template_id:row.template_id,version:nextVersion,snapshot_json:JSON.stringify({template:previousTemplate,sections:oldSections,fields:oldFields}),created_at:now,created_by:actor.user_id,note:'Snapshot sebelum pembaruan struktur.'});
+    }
+  }
+  readRows_('Template_Sections').filter(s=>String(s.template_id)===String(row.template_id)).forEach(s=>{s.status='archived';upsertByKey_('Template_Sections','section_id',s);});
+  readRows_('Template_Fields').filter(f=>String(f.template_id)===String(row.template_id)).forEach(f=>{f.status='archived';upsertByKey_('Template_Fields','field_id',f);});
+  const fieldsBySection={};
+  externalFields.forEach(f=>{const key=String(f.section_key||'');if(!fieldsBySection[key])fieldsBySection[key]=[];fieldsBySection[key].push(f);});
+  sectionDefs.forEach(function(section,i){
+    const sectionKey=String(section.key||section.section_key||'section-'+(i+1));
+    const fields=(Array.isArray(section.fields)?section.fields:[]).concat(fieldsBySection[sectionKey]||[]);
+    const sectionRow={section_id:String(row.template_id)+':'+sectionKey,template_id:String(row.template_id),section_key:sectionKey,title:String(section.title||section.name||'Bagian '+(i+1)),sort_order:Number(section.sort_order||i+1),is_optional:String(!!section.optional),config_json:JSON.stringify(section),status:'active'};
+    upsertByKey_('Template_Sections','section_id',sectionRow);
+    fields.forEach(function(field,j){
+      const fieldKey=String(field.key||field.field_key||'field-'+(j+1));
+      const config=Object.assign({},field.config||{});
+      ['columns','item_fields','group_label','item_label','amount_label','min_items','max_items'].forEach(k=>{if(Object.prototype.hasOwnProperty.call(field,k))config[k]=field[k];});
+      const defaultValue=field.default_value===undefined?'':(typeof field.default_value==='object'?JSON.stringify(field.default_value):String(field.default_value));
+      const fieldRow={field_id:String(row.template_id)+':'+sectionKey+':'+fieldKey,template_id:String(row.template_id),section_key:sectionKey,field_key:fieldKey,label:String(field.label||fieldKey),input_type:String(field.input_type||field.type||'text'),default_value:defaultValue,is_editable:field.is_editable===false?'FALSE':'TRUE',is_required:field.is_required===true?'TRUE':'FALSE',sort_order:Number(field.sort_order||j+1),options_json:JSON.stringify(field.options||[]),config_json:JSON.stringify(config),status:'active',created_at:now,updated_at:now,updated_by:actor.user_id};
+      upsertByKey_('Template_Fields','field_id',fieldRow);
+    });
+  });
+  return {sections:sectionDefs.length,fields:sectionDefs.reduce((n,s)=>n+(Array.isArray(s.fields)?s.fields.length:0),0)+externalFields.length};
+}
 
 function authUser_(token) {
   if(!token)throw new Error('Sesi Ruang OSIM tidak ditemukan. Silakan login kembali.');

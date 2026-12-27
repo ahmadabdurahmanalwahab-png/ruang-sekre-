@@ -20,6 +20,8 @@
       return result.data || {};
     },
     init: token => request('init', { token }),
+    listTemplates: token => request('listTemplates', { token }),
+    getTemplateSchema: (token, template_id) => request('getTemplateSchema', { token, template_id }),
     listDocuments: (token, options = {}) => request('listDocuments', { token, ...options }),
     getDocument: (token, document_id) => request('getDocument', { token, document_id }),
     saveDocument: (token, document) => request('saveDocument', { token, document }),
@@ -32,7 +34,7 @@
     saveBranding: (token, data) => request('saveBranding', { token, data }),
     uploadBrandAsset: (token, payload) => request('uploadBrandAsset', { token, ...payload }),
     importTemplate: (token, template) => request('importTemplate', { token, template }),
-    listTemplates: token => request('listTemplates', { token }),
-    updateTemplate: (token, template) => request('updateTemplate', { token, template })
+    updateTemplate: (token, template) => request('updateTemplate', { token, template }),
+    saveTemplateSchema: (token, template) => request('saveTemplateSchema', { token, template })
   };
 })();
