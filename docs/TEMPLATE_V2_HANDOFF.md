@@ -66,4 +66,4 @@ Supported field inputs: `text`, `textarea`, `number`, `select`, `asset`, `repeat
 
 The original Google Docs reference could not be fetched from this session, so matching its exact fonts, margins, spacing, and signature layout remains a manual visual check.
 
-Brand logo uploads accept PNG, JPEG, and SVG. SVG files are rasterized to PNG in the browser before upload so Google Docs can embed them reliably; the original SVG is not retained by the asset library.
+Brand logo uploads accept PNG, JPEG, and SVG. SVG files are rasterized to PNG in the browser before upload so Google Docs can embed them reliably; the original SVG is not retained by the asset library. Website assets are resized to at most 1,200 px on the longest edge. JPEG uploads are recompressed (starting at quality 84%) and transparent PNG logos remain PNG. The asset-library preview uses contain-fit so the full logo stays visible.

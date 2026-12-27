@@ -133,31 +133,57 @@
   function renderAssets(skipRefresh=false){state.page='assets';setPageTitle('Pustaka Aset');navActive('assets');const assets=readCache('asset-list',state.assets||[]);state.assets=assets;
     const admin=state.session.user.role_id==='super_admin';
     $('#main-content').innerHTML=`<div class="page-heading"><div><p class="eyebrow">BRAND & MEDIA LIBRARY</p><h1>Pustaka Aset</h1><p>Logo, foto identitas, kop, dan gambar halaman disimpan terpisah dari foto kegiatan LPJ.</p></div>${admin?'<label class="btn btn-primary" for="brand-upload">＋ Tambah aset<input id="brand-upload" class="hidden" type="file" accept="image/png,image/jpeg,image/svg+xml,.svg"></label>':''}</div><div class="card rule-card"><div class="rule-icon">ⓘ</div><div><h3>Retensi aset</h3><p>Logo dan gambar identitas tidak dihapus otomatis. Hanya foto kegiatan pada LPJ yang dihapus setelah 365 hari, setelah salinan dokumennya diamankan.</p></div></div>${admin?'<div class="toolbar-row" style="margin-bottom:14px"><label class="field-label" for="asset-placement">Gunakan gambar untuk</label><select class="field-select" id="asset-placement"><option value="brand_logo">Logo sidebar dan sampul</option><option value="sidebar_logo">Logo sidebar saja</option><option value="cover_logo">Logo sampul dokumen</option><option value="login_visual">Gambar halaman login</option><option value="dashboard_hero">Gambar dashboard</option><option value="page404">Gambar halaman 404</option><option value="workspace_logo">Logo baru Ruang OSIM</option></select></div>':''}<div class="asset-grid">${assets.map(a=>`<div class="card asset-card"><div class="asset-preview" data-asset-preview="${esc(a.asset_id)}">▧</div><strong>${esc(a.file_name)}</strong><small>${esc(a.purpose||'Aset')} · ${esc(a.mime_type||'')}</small></div>`).join('')||'<div class="card empty-state" style="grid-column:1/-1"><div class="empty-icon">▧</div><strong>Belum ada aset</strong><p>Belum ada gambar identitas. Unggah logo atau gambar halaman melalui akun Super Admin.</p></div>'}</div>`;
-    Promise.all(assets.map(async a=>{const slot=document.querySelector(`[data-asset-preview="${a.asset_id}"]`);if(!slot)return;try{const d=await API.getAsset(state.session.token,a.asset_id);if(slot.isConnected)slot.innerHTML=`<img src="data:${esc(d.mime_type||'image/png')};base64,${d.base64}" alt="${esc(a.file_name)}">`;}catch(_){if(slot.isConnected)slot.textContent='Pratinjau tidak tersedia';}}));
-    const upload=$('#brand-upload');if(upload)upload.onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const prepared=await prepareBrandAsset(f);const placement=$('#asset-placement')?.value||'brand_logo';await API.uploadBrandAsset(state.session.token,{...prepared,placement,purpose:'brand_asset'});const init=await API.init(state.session.token);state.init=init;state.branding=init.branding||{};writeCache('init',init);writeCache('branding',state.branding);applyBranding();await loadBrandLogo();toast(prepared.converted?'SVG berhasil diubah menjadi PNG dan dipasang.':'Aset berhasil disimpan dan dipasang pada lokasi yang dipilih.');renderAssets();}catch(err){toast(err.message,'error');}finally{e.target.value='';}};
+    Promise.all(assets.map(async a=>{const slot=document.querySelector(`[data-asset-preview="${a.asset_id}"]`);if(!slot)return;try{const d=await API.getAsset(state.session.token,a.asset_id);if(slot.isConnected)slot.innerHTML=`<img src="data:${esc(d.mime_type||'image/png')};base64,${d.base64}" alt="${esc(a.file_name)}" loading="lazy" decoding="async">`;}catch(_){if(slot.isConnected)slot.textContent='Pratinjau tidak tersedia';}}));
+    const upload=$('#brand-upload');if(upload)upload.onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const prepared=await prepareBrandAsset(f);const placement=$('#asset-placement')?.value||'brand_logo';await API.uploadBrandAsset(state.session.token,{...prepared,placement,purpose:'brand_asset'});const init=await API.init(state.session.token);state.init=init;state.branding=init.branding||{};writeCache('init',init);writeCache('branding',state.branding);applyBranding();await loadBrandLogo();toast(prepared.converted?'Aset dioptimalkan ('+formatAssetSize(prepared.original_size)+' → '+formatAssetSize(prepared.optimized_size)+') dan dipasang.':'Aset berhasil disimpan dan dipasang pada lokasi yang dipilih.');renderAssets();}catch(err){toast(err.message,'error');}finally{e.target.value='';}};
     if(!skipRefresh&&state.session){const seq=nextRequest('asset-list');API.listAssets(state.session.token).then(fresh=>{if(!isLatestRequest('asset-list',seq))return;state.assets=fresh||[];writeCache('asset-list',state.assets);if(state.page==='assets')renderAssets(true);}).catch(e=>{if(state.page==='assets')toast(e.message,'error');});}
   }
   function fileToBase64(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onerror=()=>reject(new Error('File tidak dapat dibaca.'));r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.readAsDataURL(file);});}
   async function prepareBrandAsset(file){
     const isSvg=file.type==='image/svg+xml'||/\.svg$/i.test(file.name);
-    if(!isSvg){
-      if(!['image/png','image/jpeg'].includes(file.type))throw new Error('Pilih file PNG, JPEG, atau SVG.');
-      return {file_name:file.name,mime_type:file.type,base64:await fileToBase64(file),converted:false};
-    }
-    if(file.size>4*1024*1024)throw new Error('Ukuran file SVG maksimal 4 MB.');
+    const isJpeg=file.type==='image/jpeg'||/\.(jpe?g)$/i.test(file.name);
+    const isPng=file.type==='image/png'||/\.png$/i.test(file.name);
+    if(!isSvg&&!isJpeg&&!isPng)throw new Error('Pilih file PNG, JPEG, atau SVG.');
+    if(file.size>12*1024*1024)throw new Error('File sumber maksimal 12 MB sebelum dikompresi.');
     const url=URL.createObjectURL(file);
     try{
-      const image=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('SVG tidak valid atau tidak dapat dibaca browser.'));img.src=url;});
-      const width=image.naturalWidth||300,height=image.naturalHeight||150;
-      if(!width||!height||width*height>16000000)throw new Error('Ukuran kanvas SVG terlalu besar.');
-      const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
-      const context=canvas.getContext('2d');if(!context)throw new Error('Konversi SVG ke PNG tidak didukung browser.');
-      context.drawImage(image,0,0,width,height);
-      const png=await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('SVG gagal dikonversi menjadi PNG.')),'image/png'));
-      if(png.size>4*1024*1024)throw new Error('Hasil PNG lebih dari 4 MB. Gunakan SVG atau gambar yang lebih sederhana.');
-      return {file_name:file.name.replace(/\.svg$/i,'')+'.png',mime_type:'image/png',base64:await fileToBase64(png),converted:true};
+      const image=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('Gambar tidak valid atau tidak dapat dibaca browser.'));img.src=url;});
+      const sourceWidth=image.naturalWidth||300,sourceHeight=image.naturalHeight||150;
+      if(!sourceWidth||!sourceHeight||sourceWidth*sourceHeight>64000000)throw new Error('Ukuran kanvas gambar terlalu besar.');
+      const outputType=isJpeg?'image/jpeg':'image/png';
+      const renderAt=async(maxEdge,quality)=>{
+        const scale=Math.min(1,maxEdge/sourceWidth,maxEdge/sourceHeight);
+        const width=Math.max(1,Math.round(sourceWidth*scale)),height=Math.max(1,Math.round(sourceHeight*scale));
+        const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+        const context=canvas.getContext('2d');if(!context)throw new Error('Kompresi gambar tidak didukung browser.');
+        context.drawImage(image,0,0,width,height);
+        return canvasBlob(canvas,outputType,quality);
+      };
+      let maxEdge=1200;
+      let blob;
+      if(outputType==='image/jpeg'){
+        blob=await renderAt(maxEdge,.84);
+        if(blob.size>1500000)blob=await renderAt(maxEdge,.74);
+        if(blob.size>2500000)blob=await renderAt(maxEdge,.64);
+        if(!isSvg&&blob.size>=file.size&&sourceWidth<=maxEdge&&sourceHeight<=maxEdge)blob=file;
+      }else{
+        blob=await renderAt(maxEdge);
+        if(!isSvg&&blob.size>=file.size&&sourceWidth<=maxEdge&&sourceHeight<=maxEdge)blob=file;
+      }
+      while(blob.size>4*1024*1024&&maxEdge>480){
+        maxEdge=Math.max(480,Math.round(maxEdge*.8));
+        blob=await renderAt(maxEdge,outputType==='image/jpeg' ? 0.64 : undefined);
+      }
+      if(blob.size>4*1024*1024)throw new Error('Hasil aset masih lebih dari 4 MB. Gunakan gambar yang lebih kecil atau lebih sederhana.');
+      const extension=outputType==='image/jpeg'?'.jpg':'.png';
+      const fileName=file.name.replace(/\.[^.]+$/,'')+extension;
+      const changed=isSvg||blob!==file;
+      return {file_name:fileName,mime_type:outputType,base64:await fileToBase64(blob),converted:changed,original_size:file.size,optimized_size:blob.size};
     }finally{URL.revokeObjectURL(url);}
   }
+  function canvasBlob(canvas,type,quality){
+    return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Gambar gagal diproses.')),type,quality));
+  }
+  function formatAssetSize(bytes){return bytes<1024*1024?Math.round(bytes/1024)+' KB':(bytes/1024/1024).toFixed(1)+' MB';}
   function renderRules(){state.page='rules';setPageTitle('Aturan Dokumen Resmi');navActive('');$('#main-content').innerHTML=`<div class="page-heading"><div><p class="eyebrow">PEDOMAN INTERNAL</p><h1>${esc((state.branding||{}).rules_title||'Aturan Dokumen Resmi OSIM Tahun 2026/2027')}</h1><p>${esc((state.branding||{}).rules_description||'Pedoman untuk penyusunan, pemeriksaan, pengesahan, dan pengarsipan dokumen.')}</p></div><button class="btn" id="back-dashboard">← Dashboard</button></div><div class="card card-pad rule-page"><div class="rule-placeholder"><div style="font-size:28px;margin-bottom:10px">☷</div><strong>Isi pedoman disiapkan setelah webapp selesai.</strong><p>Halaman ini sudah disediakan. Konten final akan dimasukkan setelah rancangan aplikasi dan template dokumen diuji.</p></div></div>`;$('#back-dashboard').onclick=()=>navigate('dashboard');}
   async function renderAdmin(){if(state.session.user.role_id!=='super_admin'){toast('Hanya Super Admin yang dapat membuka halaman ini.','error');return;}state.page='admin';setPageTitle('Super Admin');navActive('admin');
     const b=state.branding||{};
