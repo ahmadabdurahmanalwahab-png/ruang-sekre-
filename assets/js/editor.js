@@ -307,6 +307,8 @@
   async function exportDocument(format){
     if(state.exporting){window.RUANG_SEKRETARIS_APP.toast('Ekspor dokumen ini sedang berjalan.','error');return;}
     state.exporting=true;
+    let secondaryRunning=false;
+    window.RUANG_SEKRETARIS_APP.setExportLoading(true);
     try{
       const saved=await saveNow(true);
       if(!saved)throw new Error('Dokumen belum berhasil disimpan. Ekspor dihentikan agar isi terbaru tidak hilang.');
@@ -322,15 +324,21 @@
       // Secondary compatible formats are persisted in Drive only; they do not
       // open extra tabs or start surprise downloads on the user's device.
       const secondary=compatibleExportFormats(state.document).filter(x=>x!==format);
+      secondaryRunning=true;
       (async()=>{
-        for(const nextFormat of secondary){
-          try{await A.exportFile(token,docId,nextFormat,false);}
-          catch(error){window.RUANG_SEKRETARIS_APP.toast(`Format ${nextFormat.toUpperCase()} belum berhasil disiapkan: ${error.message}`,'error');}
+        try{
+          for(const nextFormat of secondary){
+            try{await A.exportFile(token,docId,nextFormat,false);}
+            catch(error){window.RUANG_SEKRETARIS_APP.toast(`Format ${nextFormat.toUpperCase()} belum berhasil disiapkan: ${error.message}`,'error');}
+          }
+          window.RUANG_SEKRETARIS_APP.toast('Antrean format tambahan selesai diproses.');
+        }finally{
+          state.exporting=false;
+          window.RUANG_SEKRETARIS_APP.setExportLoading(false);
         }
-        window.RUANG_SEKRETARIS_APP.toast('Antrean format tambahan selesai diproses.');
       })();
     }catch(e){window.RUANG_SEKRETARIS_APP.toast(e.message,'error');}
-    finally{state.exporting=false;}
+    finally{if(!secondaryRunning){state.exporting=false;window.RUANG_SEKRETARIS_APP.setExportLoading(false);}}
   }
   async function openDocument(token, id) { const data=await A.getDocument(token,id);setDocument(data.document);await hydrateImages(state.document);render(); }
   function startAutosave(){clearInterval(state.flushTimer);state.flushTimer=setInterval(()=>{if(state.document&&(state.dirty||state.photoQueue.length))saveNow(true);},C.AUTOSAVE_INTERVAL_MS);}

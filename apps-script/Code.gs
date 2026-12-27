@@ -26,7 +26,8 @@ const SCHEMA = {
   App_Content_Versions: ['version_id','content_key','content_value','asset_id','created_at','created_by'],
   Export_Log: ['export_id','document_id','format','drive_file_id','file_name','created_at','created_by','status'],
   Activity_Log: ['log_id','actor_user_id','actor_username','action','module','record_id','summary','timestamp'],
-  Backup_Log: ['backup_id','backup_type','drive_file_id','created_by','created_at','status','notes']
+  Backup_Log: ['backup_id','backup_type','drive_file_id','created_by','created_at','status','notes'],
+  Managed_File_Trash: ['file_id','file_name','original_folder_id','original_folder_path','trashed_at','trashed_by','document_id','previous_document_status','asset_id','previous_asset_active','status','restored_at','restored_by']
 };
 
 function doGet(e) {
@@ -59,6 +60,9 @@ function doPost(e) {
         case 'listTemplates': return listTemplates_(req);
         case 'getTemplateSchema': return getTemplateSchemaAction_(req);
         case 'saveTemplateSchema': return saveTemplateSchema_(req);
+        case 'listManagedFiles': return listManagedFiles_(req);
+        case 'trashManagedFile': return trashManagedFile_(req);
+        case 'restoreManagedFile': return restoreManagedFile_(req);
         case 'listDocuments': return listDocuments_(req);
         case 'getDocument': return getDocument_(req);
         case 'saveDocument': return saveDocument_(req);
@@ -75,7 +79,7 @@ function doPost(e) {
         default: throw new Error('Aksi Ruang Sekretaris OSIM tidak dikenal.');
       }
     };
-    const mutating=['saveDocument','archiveDocument','uploadActivityPhoto','uploadBrandAsset','exportGoogleDoc','exportFile','saveBranding','importTemplate','updateTemplate','saveTemplateSchema'].indexOf(action)>=0;
+    const mutating=['saveDocument','archiveDocument','uploadActivityPhoto','uploadBrandAsset','exportGoogleDoc','exportFile','saveBranding','importTemplate','updateTemplate','saveTemplateSchema','trashManagedFile','restoreManagedFile'].indexOf(action)>=0;
     const data=mutating?withScriptLock_(dispatch):dispatch();
     return json_({ok:true,data:data});
   } catch (err) {
@@ -131,6 +135,21 @@ function migrateTemplateV2() {
     sh.setFrozenRows(1);
   });
   return {spreadsheet_id:ss.getId(),sheets:['Template_Fields','Template_Versions'],seed_required:true};
+}
+
+function migrateAdminFileTrash() {
+  const ss=getDb_();const name='Managed_File_Trash';let sh=ss.getSheetByName(name);
+  if(!sh)sh=ss.insertSheet(name);
+  const headers=SCHEMA[name];
+  if(sh.getLastRow()===0||sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getValues()[0].every(v=>!String(v||'').trim())){
+    sh.getRange(1,1,1,headers.length).setValues([headers]);
+  }else{
+    const current=sh.getRange(1,1,1,sh.getLastColumn()).getValues()[0].map(String);
+    const missing=headers.filter(h=>current.indexOf(h)<0);
+    if(missing.length)sh.getRange(1,current.length+1,1,missing.length).setValues([missing]);
+  }
+  sh.setFrozenRows(1);
+  return {spreadsheet_id:ss.getId(),sheet:name,headers:headers.length};
 }
 
 function installPhotoCleanupTrigger() {
@@ -197,6 +216,7 @@ function listDocuments_(req) {
   const limit = Math.min(Math.max(Number(req.limit) || 100,1),300);
   const offset = Math.max(Number(req.offset) || 0,0);
   let rows = readRows_('Documents');
+  rows = rows.filter(r => r.status !== 'deleted');
   if (!includeArchived) rows = rows.filter(r => r.status !== 'archived');
   if (q) rows = rows.filter(r => [r.title,r.activity_name,r.doc_type,r.academic_year].join(' ').toLowerCase().includes(q));
   rows.sort((a,b) => String(b.updated_at).localeCompare(String(a.updated_at)));
@@ -206,7 +226,7 @@ function getDocument_(req) {
   const actor = authUser_(req.token);
   const id = String(req.document_id || '');
   const row = findById_('Documents','document_id',id);
-  if (!row) throw new Error('Dokumen tidak ditemukan.');
+  if (!row||row.status==='deleted') throw new Error('Dokumen tidak ditemukan atau sudah dipindahkan ke Sampah.');
   const content = readJsonFile_(row.content_file_id);
   (content.sections||[]).forEach(function(section){
     (section.images||[]).forEach(function(image){
@@ -226,6 +246,7 @@ function saveDocument_(req) {
   if (doc.sections.length > 80) throw new Error('Jumlah bagian dokumen terlalu banyak.');
   const id = String(doc.document_id || Utilities.getUuid());
   const existing = findById_('Documents','document_id',id);
+  if(existing&&existing.status==='deleted')throw new Error('Dokumen berada di Sampah Drive. Pulihkan file terlebih dahulu sebelum mengubahnya.');
   const now = new Date().toISOString();
   const normalizedSections=applyTemplateSchemaToDocument_(doc);
   const safeSections = normalizedSections.map(function(section){
@@ -306,7 +327,7 @@ function archiveDocument_(req) {
   const actor = authUser_(req.token);
   const id = String(req.document_id || '');
   const row = findById_('Documents','document_id',id);
-  if (!row) throw new Error('Dokumen tidak ditemukan.');
+  if (!row||row.status==='deleted') throw new Error('Dokumen tidak ditemukan atau sudah dipindahkan ke Sampah.');
   row.status='archived';row.archived_at=new Date().toISOString();row.updated_at=row.archived_at;
   upsertByKey_('Documents','document_id',row);
   audit_(actor,'archive','Documents',id,'Dokumen diarsipkan.');
@@ -357,23 +378,132 @@ function listAssets_(req) {
   const actor = authUser_(req.token);
   return readRows_('Assets').filter(r => r.purpose === 'brand_asset' && r.is_active !== 'FALSE').map(r=>({asset_id:r.asset_id,file_name:r.file_name,mime_type:r.mime_type,size_bytes:r.size_bytes,purpose:r.purpose,uploaded_at:r.uploaded_at}));
 }
+function managedRoot_(){
+  const rootId=PropertiesService.getScriptProperties().getProperty('ROOT_FOLDER_ID');
+  if(!rootId)throw new Error('Folder aplikasi belum dikonfigurasi.');
+  return DriveApp.getFolderById(rootId);
+}
+function managedTopFolders_(root){
+  const allowed=['00 - Aset dan Logo','01 - Template','02 - Dokumen Aktif','03 - Arsip Dokumen','04 - Hasil Ekspor','05 - Backup','LPJ - Foto Kegiatan Sementara'];
+  const folders=[];allowed.forEach(name=>{const found=root.getFoldersByName(name);if(found.hasNext())folders.push(found.next());});
+  return folders;
+}
+function collectManagedFiles_(folder,path,depth,out){
+  const files=folder.getFiles();
+  while(files.hasNext()){
+    const file=files.next();out.push(managedFileInfo_(file,path,false));
+  }
+  if(depth>=100)throw new Error('Folder aplikasi terlalu dalam untuk dipindai dengan aman.');
+  const children=folder.getFolders();
+  while(children.hasNext()){const child=children.next();collectManagedFiles_(child,path+'/'+child.getName(),depth+1,out);}
+}
+function managedFileInfo_(file,path,trashed){
+  return {file_id:file.getId(),name:file.getName(),mime_type:file.getMimeType(),size_bytes:Number(file.getSize())||0,created_at:file.getDateCreated().toISOString(),updated_at:file.getLastUpdated().toISOString(),url:file.getUrl(),folder_path:path,trashed:trashed};
+}
+function markDocumentAfterTrash_(entry){
+  if(entry.document_id){
+    const doc=findById_('Documents','document_id',String(entry.document_id));
+    if(doc&&doc.status!=='deleted'){doc.status='deleted';doc.updated_at=new Date().toISOString();upsertByKey_('Documents','document_id',doc);}
+  }
+  if(entry.asset_id){
+    const asset=findById_('Assets','asset_id',String(entry.asset_id));
+    if(asset&&asset.is_active!=='FALSE'){asset.is_active='FALSE';upsertByKey_('Assets','asset_id',asset);}
+  }
+}
+function restoreDocumentAfterTrash_(entry,actor){
+  if(entry.document_id){
+    const doc=findById_('Documents','document_id',String(entry.document_id));
+    if(doc&&doc.status==='deleted'){doc.status=String(entry.previous_document_status||'draft');doc.updated_at=new Date().toISOString();upsertByKey_('Documents','document_id',doc);}
+  }
+  if(entry.asset_id&&entry.previous_asset_active!=='FALSE'){const asset=findById_('Assets','asset_id',String(entry.asset_id));if(asset){asset.is_active='TRUE';upsertByKey_('Assets','asset_id',asset);}}
+}
+function listManagedFiles_(req){
+  const actor=authUser_(req.token);requireSuperAdmin_(actor);
+  const root=managedRoot_();const showTrash=req.trash===true||String(req.trash)==='true';
+  const query=String(req.q||'').toLowerCase().trim();const folderFilter=String(req.folder||'');
+  const items=[];
+  if(showTrash){
+    readRows_('Managed_File_Trash').filter(row=>row.status==='trashed'||row.status==='pending').forEach(function(row){
+      const file=DriveApp.getFileById(String(row.file_id));
+      if(!file.isTrashed()){
+        if(row.status==='pending'){row.status='failed';upsertByKey_('Managed_File_Trash','file_id',row);return;}
+        row.status='restored';row.restored_at=new Date().toISOString();row.restored_by='drive';
+        upsertByKey_('Managed_File_Trash','file_id',row);restoreDocumentAfterTrash_(row,{user_id:'drive'});
+        return;
+      }
+      if(row.status==='pending'){row.status='trashed';upsertByKey_('Managed_File_Trash','file_id',row);}
+      markDocumentAfterTrash_(row);
+      items.push({file_id:String(row.file_id),name:String(row.file_name),mime_type:file.getMimeType(),size_bytes:Number(file.getSize())||0,created_at:file.getDateCreated().toISOString(),updated_at:file.getLastUpdated().toISOString(),url:file.getUrl(),folder_path:String(row.original_folder_path),trashed:true,document_id:String(row.document_id||'')});
+    });
+  }else{
+    managedTopFolders_(root).forEach(function(folder){
+      if(folderFilter&&folder.getName()!==folderFilter)return;
+      collectManagedFiles_(folder,folder.getName(),0,items);
+    });
+  }
+  const filtered=items.filter(item=>!query||(item.name+' '+item.folder_path+' '+item.mime_type).toLowerCase().includes(query));
+  filtered.sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)));
+  return {items:filtered,total:filtered.length,folders:managedTopFolders_(root).map(f=>f.getName()),trash:showTrash};
+}
+function managedLocationForFile_(file){
+  const root=managedRoot_();const rootId=root.getId();const topFolders=managedTopFolders_(root);
+  const topIds=topFolders.map(folder=>folder.getId());
+  const parents=file.getParents();
+  while(parents.hasNext()){
+    const immediateParent=parents.next();let folder=immediateParent;const path=[];
+    while(folder){
+      path.unshift(folder.getName());
+      if(topIds.indexOf(folder.getId())>=0)return {folder_id:immediateParent.getId(),folder_path:path.join('/')};
+      if(folder.getId()===rootId)break;
+      const ancestors=folder.getParents();folder=ancestors.hasNext()?ancestors.next():null;
+    }
+  }
+  throw new Error('File berada di luar folder aplikasi Ruang Sekretaris OSIM.');
+}
+function trashManagedFile_(req){
+  const actor=authUser_(req.token);requireSuperAdmin_(actor);
+  const id=String(req.file_id||'');if(!id)throw new Error('ID file wajib diisi.');
+  const file=DriveApp.getFileById(id);if(file.isTrashed())throw new Error('File sudah berada di Sampah.');
+  const location=managedLocationForFile_(file);const now=new Date().toISOString();
+  const linked=readRows_('Documents').find(doc=>[doc.content_file_id,doc.google_doc_id,doc.archive_doc_id,doc.workspace_file_id].some(value=>String(value||'')===id));
+  const previousStatus=linked?String(linked.status||'draft'):'';
+  const linkedAsset=readRows_('Assets').find(asset=>String(asset.drive_file_id||'')===id);
+  const row={file_id:id,file_name:file.getName(),original_folder_id:location.folder_id,original_folder_path:location.folder_path,trashed_at:now,trashed_by:actor.user_id,document_id:linked?linked.document_id:'',previous_document_status:previousStatus,asset_id:linkedAsset?linkedAsset.asset_id:'',previous_asset_active:linkedAsset?String(linkedAsset.is_active||'TRUE'):'',status:'pending',restored_at:'',restored_by:''};
+  upsertByKey_('Managed_File_Trash','file_id',row);
+  try{file.setTrashed(true);}catch(err){row.status='failed';upsertByKey_('Managed_File_Trash','file_id',row);throw err;}
+  row.status='trashed';upsertByKey_('Managed_File_Trash','file_id',row);
+  markDocumentAfterTrash_(row);
+  audit_(actor,'trash','Managed_File_Trash',id,'File dipindahkan ke Sampah Drive dari '+location.folder_path+'.');
+  return {file_id:id,trashed:true,folder_path:location.folder_path,document_id:row.document_id};
+}
+function restoreManagedFile_(req){
+  const actor=authUser_(req.token);requireSuperAdmin_(actor);
+  const id=String(req.file_id||'');const row=findById_('Managed_File_Trash','file_id',id);
+  if(!row||row.status!=='trashed')throw new Error('Catatan file di Sampah tidak ditemukan.');
+  const file=DriveApp.getFileById(id);if(!file.isTrashed())throw new Error('File sudah dipulihkan dari Sampah Drive.');
+  file.setTrashed(false);file.moveTo(DriveApp.getFolderById(String(row.original_folder_id)));
+  row.status='restored';row.restored_at=new Date().toISOString();row.restored_by=actor.user_id;upsertByKey_('Managed_File_Trash','file_id',row);
+  restoreDocumentAfterTrash_(row,actor);
+  audit_(actor,'restore','Managed_File_Trash',id,'File dipulihkan ke '+row.original_folder_path+'.');
+  return {file_id:id,restored:true,folder_path:row.original_folder_path,document_id:row.document_id};
+}
 function uploadBrandAsset_(req) {
   const actor=authUser_(req.token);requireSuperAdmin_(actor);
   const name=safeFileName_(req.file_name||'aset');const mime=String(req.mime_type||'');
   if(!/^image\/(png|jpeg)$/.test(mime))throw new Error('Agar kompatibel dengan dokumen Google, aset identitas harus PNG atau JPEG.');
   const encoded=String(req.base64||'');if(!encoded||encoded.length*.75>APP.maxBrandAssetBytes)throw new Error('Ukuran aset maksimal 4 MB.');
-  const placement=String(req.placement||'brand_logo');
+  const placement=String(req.placement||'');
   const placements={brand_logo:['sidebar_logo_asset_id','cover_logo_asset_id'],sidebar_logo:['sidebar_logo_asset_id'],cover_logo:['cover_logo_asset_id'],login_visual:['login_visual_asset_id'],dashboard_hero:['dashboard_hero_asset_id'],page404:['page404_asset_id'],workspace_logo:['workspace_logo_asset_id']};
-  if(!placements[placement])throw new Error('Lokasi gambar tampilan tidak dikenal.');
+  if(placement&&!placements[placement])throw new Error('Lokasi gambar tampilan tidak dikenal.');
   const bytes=Utilities.base64Decode(encoded);const file=folderByName_('00 - Aset dan Logo').createFile(Utilities.newBlob(bytes,mime,name));
   const row={asset_id:Utilities.getUuid(),file_name:name,mime_type:mime,size_bytes:bytes.length,drive_file_id:file.getId(),purpose:'brand_asset',document_id:'',uploaded_by:actor.user_id,uploaded_at:new Date().toISOString(),expires_at:'',embedded_document_id:'',cleanup_status:'not_applicable',is_active:'TRUE'};
   appendObject_('Assets',row);
-  placements[placement].forEach(key=>upsertSetting_(key,row.asset_id,'asset_id','Aset gambar tampilan '+placement+'.',actor.user_id));
-  audit_(actor,'upload_brand_asset','Assets',row.asset_id,'Aset identitas diunggah untuk '+placement+'.');return {asset_id:row.asset_id,file_name:name,placement:placement};
+  (placements[placement]||[]).forEach(key=>upsertSetting_(key,row.asset_id,'asset_id','Aset gambar tampilan '+placement+'.',actor.user_id));
+  audit_(actor,'upload_brand_asset','Assets',row.asset_id,'Aset identitas diunggah'+(placement?' untuk '+placement:' tanpa pemasangan otomatis')+'.');return {asset_id:row.asset_id,file_name:name,placement:placement};
 }
 
 function exportGoogleDocAction_(req) {
-  const actor=authUser_(req.token);const docRow=findById_('Documents','document_id',String(req.document_id||''));if(!docRow)throw new Error('Dokumen tidak ditemukan.');
+  const actor=authUser_(req.token);const docRow=findById_('Documents','document_id',String(req.document_id||''));if(!docRow||docRow.status==='deleted')throw new Error('Dokumen tidak ditemukan atau sudah dipindahkan ke Sampah.');
   const native=createWorkspaceFile_(docRow,actor,false);
   return {url:native.url,workspace_file_id:native.id,workspace_type:native.type};
 }
@@ -381,7 +511,7 @@ function exportFile_(req) {
   const actor=authUser_(req.token);const format=String(req.format||'').toLowerCase();
   if(!['pdf','docx','xlsx','pptx'].includes(format))throw new Error('Format ekspor belum didukung.');
   const docRow=findById_('Documents','document_id',String(req.document_id||''));
-  if(!docRow)throw new Error('Dokumen tidak ditemukan.');
+  if(!docRow||docRow.status==='deleted')throw new Error('Dokumen tidak ditemukan atau sudah dipindahkan ke Sampah.');
   const native=createWorkspaceFile_(docRow,actor,false);const source=DriveApp.getFileById(native.id);let blob;
   const mimeByFormat={
     pdf:MimeType.PDF,

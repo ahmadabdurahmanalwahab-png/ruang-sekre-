@@ -6,11 +6,12 @@ The repository now supports structured template fields and stores template defin
 
 1. Replace the changed repository files from the patch. Do not reset or replace the live spreadsheet.
 2. In Apps Script, verify `DB_SPREADSHEET_ID` in **Project Settings → Script Properties** points to the Ruang Sekretaris OSIM spreadsheet, not the Ruang OSIM authentication database.
-3. Update `Code.gs`, save, then run `migrateTemplateV2()` once from the Apps Script editor. The migration only creates the two missing sheets/headers and retains existing rows.
+3. Update `Code.gs`, save, then run `migrateTemplateV2()` and `migrateAdminFileTrash()` once from the Apps Script editor. These additive migrations create missing sheets/headers and retain existing rows. Do not run `setupDatabase()` for this update.
 4. Deploy the Apps Script Web App as a new version. Keep the existing `/exec` URL if the deployment is updated in place.
 5. Upload the changed frontend files and set/retain `DOC_API_URL` for that Web App.
 6. Sign in as Super Admin, open **Super Admin → Impor format baru**, and select the proposal V2 JSON. Re-importing the same `template_id` updates the rows instead of appending duplicate sections or fields.
 7. Test a new V2 draft, save/reopen it, then export Google Docs and PDF/DOCX. Verify an existing legacy draft still opens and exports.
+8. In **Pustaka Aset**, choose placement checkboxes per image. Verify the sidebar and login use the same selected logo. In **Super Admin → File & dokumen**, confirm the app-folder list, move a test file to Drive Trash, then restore it to its original folder.
 
 Do not run the migration until the spreadsheet ID has been checked manually. This source patch cannot inspect the live Apps Script property or deploy the Web App.
 
@@ -67,3 +68,5 @@ Supported field inputs: `text`, `textarea`, `number`, `select`, `asset`, `repeat
 The original Google Docs reference could not be fetched from this session, so matching its exact fonts, margins, spacing, and signature layout remains a manual visual check.
 
 Brand logo uploads accept PNG, JPEG, and SVG. SVG files are rasterized to PNG in the browser before upload so Google Docs can embed them reliably; the original SVG is not retained by the asset library. Website assets are resized to at most 1,200 px on the longest edge. JPEG uploads are recompressed (starting at quality 84%) and transparent PNG logos remain PNG. The asset-library preview uses contain-fit so the full logo stays visible.
+
+The Super Admin file page only traverses the application's known Drive folders. Its delete action moves files to Drive Trash rather than permanently deleting them; restoring a linked document also restores its previous status. Verify the spreadsheet property before running `migrateAdminFileTrash()`, then redeploy `Code.gs` before using the page.
